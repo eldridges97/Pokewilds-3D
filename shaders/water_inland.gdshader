@@ -7,6 +7,7 @@ render_mode cull_disabled, unshaded, blend_mix, depth_draw_never;
 uniform sampler2D ground : filter_linear, repeat_disable;
 uniform float size = 320.0;
 varying vec3 wpos;
+global uniform float daylight;
 
 const vec3 RIVER[6] = vec3[](vec3(0.604,0.847,0.839), vec3(0.455,0.769,0.816), vec3(0.345,0.659,0.784),
 	vec3(0.275,0.549,0.737), vec3(0.227,0.455,0.667), vec3(0.180,0.369,0.588));
@@ -43,6 +44,6 @@ void fragment() {
 	col = mix(col, mix(vec3(0.70, 0.88, 0.95), vec3(1.0), streak), steep);
 	a = mix(a, 0.95, steep);
 	if (depth < 0.05) col = mix(col, vec3(0.85, 0.97, 0.95), 0.5);
-	ALBEDO = col;
+	ALBEDO = col * daylight;
 	ALPHA = a;
 }

@@ -8,6 +8,7 @@ uniform sampler2D ground : filter_linear, repeat_disable;
 uniform float size = 320.0;
 uniform float tide = 0.0;
 varying vec3 wpos;
+global uniform float daylight;
 
 const vec3 DEEP[9] = vec3[](vec3(0.769,0.910,0.824), vec3(0.604,0.863,0.792), vec3(0.455,0.808,0.776),
 	vec3(0.322,0.722,0.761), vec3(0.235,0.596,0.729), vec3(0.184,0.478,0.682), vec3(0.149,0.369,0.612),
@@ -49,6 +50,6 @@ void fragment() {
 		float lace = abs(sin(f.x + sin(f.y * 1.7) * 1.3) * sin(f.y + sin(f.x * 1.3)));
 		if (lace < 0.45 * fade) { col = fade > 0.4 ? vec3(0.95, 1.0, 0.98) : vec3(0.86, 0.96, 0.94); a = 0.9; }
 	}
-	ALBEDO = col;
+	ALBEDO = col * daylight;
 	ALPHA = a;
 }

@@ -35,6 +35,12 @@ const RULES := {
 ## Warm, wet forest becomes jungle.
 const JUNGLE := [["palm_tree4", 0.01, true], ["palm_tree5", 0.008, true], ["jungle_vinetree1", 0.02, true],
 	["bamboo1", 0.01, true], ["mushroom_redcap1", 0.003, false]]
+## Everything placed, for gathering: [name, position, multimesh, index].
+static var objects: Array = []
+## Collision shape per solid position.
+static var shapes := {}
+const SEASONAL := ["tree_large1_oak1", "tree_large1_oak2", "tree_oak1", "tree_large1_birch1", "tree_birch1",
+	"tree_large1_maple1", "maple_tree1", "bush2_color", "tall_tuft", "stump_mossy1", "swamp_tree10", "swamp_willowtree1"]
 const TALL_GRASS := {G.MEADOW: 0.25, G.TALL: 0.35, G.SAVANNA: 0.3, G.ALPINE: 0.15, G.TAIGA: 0.15, G.SWAMP_GRASS: 0.3}
 
 static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
@@ -72,6 +78,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 					_add(flats, "lotus_flower1" if rng.randf() < 0.1 else "lily_flower1", Vector3(i + rng.randf_range(-0.3, 0.3), gen.water[k] + 0.03, j + rng.randf_range(-0.3, 0.3)))
 				continue
 			if wk != 0: continue
+			if gen.near_cave(i, j): continue
 			# Not on cliff faces.
 			if absf(h[k + 1] - h[k - 1]) > 0.5 or absf(h[k + s] - h[k - s]) > 0.5: continue
 			var g: int = gen.ground_id[k]
@@ -99,10 +106,15 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 				for t in 2:
 					_add(spots, "tall_tuft", Vector3(i + rng.randf_range(-0.5, 0.5), h[k], j + rng.randf_range(-0.5, 0.5)))
 	var count := 0
+	objects.clear()
+	shapes.clear()
 	for name in spots:
-		count += _batch(parent, name, spots[name], rng)
+		var mm := _batch(parent, name, spots[name], rng)
+		for n in spots[name].size(): objects.append([name, spots[name][n], mm, n])
+		count += spots[name].size()
 	for name in flats:
-		count += _batch(parent, name, flats[name], rng, true)
+		_batch(parent, name, flats[name], rng, true)
+		count += flats[name].size()
 	# Trunks and rocks block the player.
 	var body := StaticBody3D.new()
 	for p in solid:
@@ -113,6 +125,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 		cs.shape = cyl
 		cs.position = p + Vector3(0, 1.0, 0)
 		body.add_child(cs)
+		shapes[p] = cs
 	parent.add_child(body)
 	return count
 
@@ -126,9 +139,10 @@ static func _add(spots: Dictionary, name: String, p: Vector3) -> void:
 	if not spots.has(name): spots[name] = []
 	spots[name].append(p)
 
-static func _batch(parent: Node3D, name: String, list: Array, rng: RandomNumberGenerator, flat := false) -> int:
-	var tex: Texture2D = load("res://assets/flora/%s.png" % name)
-	if tex == null: return 0
+static func _batch(parent: Node3D, name: String, list: Array, rng: RandomNumberGenerator, flat := false) -> MultiMesh:
+	var path := "res://assets/cave/%s.png" % name.trim_prefix("cave:") if name.begins_with("cave:") else "res://assets/flora/%s.png" % name
+	var tex: Texture2D = load(path)
+	if tex == null: return null
 	var size := Vector2(tex.get_width(), tex.get_height()) * PX
 	var quad := QuadMesh.new()
 	quad.size = size
@@ -150,8 +164,29 @@ static func _batch(parent: Node3D, name: String, list: Array, rng: RandomNumberG
 	m.set_shader_parameter("tex", tex)
 	if not flat:
 		m.set_shader_parameter("sway", 0.06 if name == "tall_tuft" or name.begins_with("reed") or name.begins_with("seaweed") else 0.0)
+		m.set_shader_parameter("seasonal", name in SEASONAL)
 	mmi.material_override = m
 	if size.y < 1.0 or flat:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mmi)
-	return list.size()
+	return mm
+
+## Removes the object nearest to p (within reach); returns its name or "".
+static func take(p: Vector3, reach: float) -> String:
+	var best := -1
+	var bd := reach
+	for n in objects.size():
+		var o: Array = objects[n]
+		if o[2] == null: continue
+		var d := Vector2(o[1].x - p.x, o[1].z - p.z).length()
+		if d < bd:
+			bd = d
+			best = n
+	if best < 0: return ""
+	var o: Array = objects[best]
+	o[2].set_instance_transform(o[3], Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), o[1]))
+	if shapes.has(o[1]):
+		shapes[o[1]].queue_free()
+		shapes.erase(o[1])
+	objects.remove_at(best)
+	return o[0]

@@ -48,6 +48,7 @@ var fine_colors := PackedColorArray()
 var fine_water := PackedFloat32Array()  # inland water surface or NO_WATER
 var fine_lava := PackedByteArray()      # 1 where that surface is lava
 var spawn := Vector2.ZERO
+var caves: Array[Vector2i] = []   # cave mouths: open cell at the foot of a cliff
 var lake_count := 0
 var river_count := 0
 # Landmass plan (relative to the grid centre, metres).
@@ -93,6 +94,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	_ground()
 	_fine()
 	_pick_spawn()
+	_caves()
 
 # --- Landmass plans -------------------------------------------------------
 
@@ -642,6 +644,40 @@ func _fine() -> void:
 			if water_kind[k3] >= 2: wy += water[k3] * w3; ww += w3
 			fine_water[fk] = wy / ww if ww > 0.0 else NO_WATER
 			fine_lava[fk] = 1 if water_kind[k] == 4 or water_kind[k1] == 4 or water_kind[k2] == 4 or water_kind[k3] == 4 else 0
+
+## Up to three cave mouths at the foot of tall cliffs (facing the camera),
+## on rocky, snowy or volcanic ground, far apart.
+func _caves() -> void:
+	caves.clear()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + 404
+	var picks: Array = []
+	for j in range(6, SIZE - 6, 2):
+		for i in range(6, SIZE - 6, 2):
+			var k := j * SIZE + i
+			if water_kind[k] != 0 or water_kind[k + SIZE] != 0: continue
+			var g := ground_id[k]
+			if g in [G.SAND, G.SWAMP_MUD, G.SWAMP_GRASS, G.MUDFLAT, G.SALT]: continue
+			var h := heights[k]
+			if absf(heights[k + 1] - h) > 0.3 or absf(heights[k - 1] - h) > 0.3 or absf(heights[k + SIZE] - h) > 0.3: continue
+			var need := LEVEL_H * 0.9
+			if heights[k - 2 * SIZE] - h < need or heights[k - 2 * SIZE + 1] - h < need or heights[k - 2 * SIZE - 1] - h < need or heights[k - 3 * SIZE] - h < need: continue
+			picks.append(Vector2i(i, j))
+	picks.shuffle()
+	# Rocky ground first.
+	var rocky := [G.FLOOR, G.ALPINE, G.SNOW, G.VOLCANO, G.ASH, G.BADLANDS, G.DIRT, G.TAIGA]
+	picks.sort_custom(func(a, b): return int(ground_id[a.y * SIZE + a.x] in rocky) > int(ground_id[b.y * SIZE + b.x] in rocky))
+	for p in picks:
+		var ok := true
+		for c in caves:
+			if c.distance_to(p) < 70: ok = false
+		if ok: caves.append(p)
+		if caves.size() >= 3: break
+
+func near_cave(i: int, j: int) -> bool:
+	for c in caves:
+		if absi(c.x - i) <= 2 and absi(c.y - j) <= 2: return true
+	return false
 
 func _pick_spawn() -> void:
 	var best := INF

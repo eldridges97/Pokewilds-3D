@@ -13,6 +13,8 @@ uniform float level_h = 2.0;
 uniform float shore_y = 0.35;
 
 varying vec3 wpos;
+global uniform float season;   // 0 spring 1 summer 2 autumn 3 winter
+global uniform float wetness;  // rain darkens the ground
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
@@ -41,6 +43,18 @@ void fragment() {
 	}
 	vec3 ground = texture(ground_tex, vec3(px / 256.0, layer)).rgb;
 	vec3 col = ground;
+	// Seasons on temperate grass and earth (layer ids from IslandGen.G).
+	float temp = texture(kind_map, (floor(p) + 0.5) / size).b;
+	bool green_layer = layer < 0.5 || abs(layer - 4.0) < 0.5 || abs(layer - 5.0) < 0.5 || abs(layer - 13.0) < 0.5 || abs(layer - 14.0) < 0.5 || abs(layer - 15.0) < 0.5;
+	if (green_layer) {
+		if (season < 0.5) col *= vec3(0.97, 1.05, 0.95);
+		else if (season > 1.5 && season < 2.5 && temp < 0.72 && col.g > col.r) col = mix(col, vec3(col.g * 1.0, col.g * 0.72, col.b * 0.45), 0.7);
+		else if (season > 2.5 && temp < 0.6) {
+			float lum = dot(col, vec3(0.3, 0.5, 0.2));
+			if (hash(floor(px / 2.0) + 3.0) < 0.9 - (temp - 0.3)) col = vec3(0.90, 0.94, 1.0) * (0.82 + 0.3 * lum);
+		}
+	}
+	col *= 1.0 - 0.25 * wetness;
 	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
 	float steep = smoothstep(0.62, 0.45, abs(fn.y));
 	if (steep > 0.0) {

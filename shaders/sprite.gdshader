@@ -5,6 +5,8 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 
 uniform sampler2D tex : source_color, filter_nearest;
 uniform float sway = 0.0;
+uniform bool seasonal = false;
+global uniform float season;
 
 void vertex() {
 	vec3 base = MODEL_MATRIX[3].xyz;
@@ -22,7 +24,12 @@ void vertex() {
 void fragment() {
 	vec4 c = texture(tex, UV);
 	if (c.a < 0.9) discard;
-	ALBEDO = c.rgb;
+	vec3 col = c.rgb;
+	if (seasonal && col.g > col.r && col.g > col.b) {
+		if (season > 1.5 && season < 2.5) col = mix(col, vec3(col.g * 1.05, col.g * 0.62, col.b * 0.4), 0.75);
+		else if (season > 2.5) col = mix(col, vec3(0.9, 0.94, 1.0) * (0.75 + col.g * 0.4), 0.6);
+	}
+	ALBEDO = col;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 }

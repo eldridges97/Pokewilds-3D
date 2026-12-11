@@ -26,6 +26,13 @@ var zoom := 1.0
 var touches := {}
 var pinch_from := 0.0
 var sun: DirectionalLight3D
+var env_e: Environment
+var ui_layer: CanvasLayer
+var clock: WorldClock
+var survival: Survival
+var cave: Cave
+var cave_cool := 0.0
+var cave_door := Vector3.ZERO
 
 func _ready() -> void:
 	var env := WorldEnvironment.new()
@@ -37,6 +44,7 @@ func _ready() -> void:
 	e.ambient_light_energy = 0.55
 	e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.environment = e
+	env_e = e
 	add_child(env)
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-58, -30, 0)
@@ -65,6 +73,12 @@ func _ready() -> void:
 	player.process_mode = Node.PROCESS_MODE_DISABLED
 	add_child(player)
 	_build_ui()
+	clock = WorldClock.new()
+	add_child(clock)
+	clock.setup(env_e, sun, player)
+	survival = Survival.new()
+	add_child(survival)
+	survival.setup(ui_layer, self)
 	seed_value = int(Time.get_unix_time_from_system()) % 100000
 	var args := OS.get_cmdline_user_args()
 	if args.size() >= 1: seed_value = int(args[0])
@@ -73,6 +87,7 @@ func _ready() -> void:
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	ui_layer = layer
 	stick = TouchStick.new()
 	stick.set_anchors_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(stick)
@@ -139,6 +154,7 @@ func _input(event: InputEvent) -> void:
 func _start(t: String) -> void:
 	if task_id >= 0: return
 	if world_root != null: world_root.queue_free()
+	if cave != null: _leave_cave(false)
 	player.process_mode = Node.PROCESS_MODE_DISABLED
 	status.text = "Generating island..."
 	var start := Time.get_ticks_msec()
@@ -164,6 +180,7 @@ func _process(delta: float) -> void:
 		task_id = -1
 		_build_world()
 	player.stick = stick.value
+	_cave_check(delta)
 	# Tide: the sea rises and falls 0.5 m over three minutes.
 	tide_time += delta
 	var tide := 0.25 * sin(tide_time * TAU / 180.0)
@@ -176,10 +193,8 @@ func _process(delta: float) -> void:
 		camera.global_position = camera.global_position.lerp(target, minf(1.0, delta * 8.0))
 		camera.look_at(camera.global_position - off + Vector3(0, 0.6, 0))
 		sun.directional_shadow_max_distance = 45.0 * maxf(1.0, zoom)
-	info.text = "%d fps   %s island, seed %d   %d lakes %d rivers   gen %d ms   draws %d" % [
-		Engine.get_frames_per_second(), gen.type if gen else "", seed_value,
-		gen.lake_count if gen else 0, gen.river_count if gen else 0, gen_ms,
-		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
+	info.text = "%d fps   %s island %d   %s%s" % [Engine.get_frames_per_second(), gen.type if gen else "",
+		seed_value, clock.label(), "   cave" if cave != null else ""]
 
 func _build_world() -> void:
 	var t0 := Time.get_ticks_msec()
@@ -191,12 +206,14 @@ func _build_world() -> void:
 	mat.set_shader_parameter("strips", load("res://assets/cliff_strips.png"))
 	mat.set_shader_parameter("size", float(IslandGen.SIZE))
 	var kinds := PackedByteArray()
-	kinds.resize(IslandGen.SIZE * IslandGen.SIZE * 2)
+	kinds.resize(IslandGen.SIZE * IslandGen.SIZE * 4)
 	for k in IslandGen.SIZE * IslandGen.SIZE:
-		kinds[k * 2] = gen.ground_id[k]
-		kinds[k * 2 + 1] = gen.strip_id[k]
+		kinds[k * 4] = gen.ground_id[k]
+		kinds[k * 4 + 1] = gen.strip_id[k]
+		kinds[k * 4 + 2] = int(clampf(gen.temp[k], 0.0, 1.0) * 255.0)
+		kinds[k * 4 + 3] = 255
 	mat.set_shader_parameter("kind_map", ImageTexture.create_from_image(
-		Image.create_from_data(IslandGen.SIZE, IslandGen.SIZE, false, Image.FORMAT_RG8, kinds)))
+		Image.create_from_data(IslandGen.SIZE, IslandGen.SIZE, false, Image.FORMAT_RGBA8, kinds)))
 	for arrays in built_chunks:
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -252,6 +269,13 @@ func _build_world() -> void:
 	world_root.add_child(body)
 	var flora := Flora.place(gen, world_root, seed_value)
 	print("Flora %d" % flora)
+	clock.island(gen)
+	survival.reset_world(world_root)
+	# Cave mouths against the cliff foot.
+	var mouths: Array = []
+	for c in gen.caves: mouths.append(Vector3(c.x + 0.5, gen.heights[c.y * IslandGen.SIZE + c.x], c.y + 0.1))
+	if not mouths.is_empty(): Flora._batch(world_root, "cave:cave_mouth1", mouths, RandomNumberGenerator.new())
+	print("Caves %d" % mouths.size())
 	var sp := gen.spawn
 	if OS.get_environment("PW3D_AT") != "":
 		var at := OS.get_environment("PW3D_AT").split(",")
@@ -291,12 +315,93 @@ func _ground_layers() -> Texture2DArray:
 	_layers.create_from_images(images)
 	return _layers
 
+func ground_y(x: float, z: float) -> float:
+	return 0.0 if cave != null else gen.height_at(x, z)
+
+func _cave_check(delta: float) -> void:
+	cave_cool -= delta
+	if gen == null or player.process_mode == Node.PROCESS_MODE_DISABLED: return
+	var p := player.global_position
+	if cave != null:
+		if p.z > cave.exit_z and cave_cool <= 0.0: _leave_cave(true)
+		return
+	if cave_cool > 0.0: return
+	for n in gen.caves.size():
+		var c: Vector2i = gen.caves[n]
+		if Vector2(p.x - c.x - 0.5, p.z - c.y - 0.3).length() < 0.6:
+			_enter_cave(n)
+			return
+
+func _enter_cave(n: int) -> void:
+	var c: Vector2i = gen.caves[n]
+	var strip: int = gen.strip_id[c.y * IslandGen.SIZE + c.x]
+	cave = Cave.new(seed_value * 7 + n, strip if strip in [3, 6] else 7)
+	add_child(cave.root)
+	cave_door = Vector3(c.x + 0.5, gen.heights[c.y * IslandGen.SIZE + c.x] + 0.2, c.y + 1.2)
+	world_root.visible = false
+	sea_plane.visible = false
+	player.gen = null
+	player.global_position = cave.entry
+	camera.global_position = player.global_position + CAM_OFFSET * zoom
+	clock.in_cave = true
+	cave_cool = 1.0
+
+func _leave_cave(back: bool) -> void:
+	cave.root.queue_free()
+	cave = null
+	clock.in_cave = false
+	sea_plane.visible = true
+	if world_root != null: world_root.visible = true
+	if back:
+		player.gen = gen
+		player.global_position = cave_door
+		camera.global_position = player.global_position + CAM_OFFSET * zoom
+	cave_cool = 1.5
+
 ## Test hook: PW3D_SHOT=<prefix> saves screenshots after the island is built
 ## (at the spawn, at a cliff, and an overview), then quits.
 func _shot_run() -> void:
 	var prefix := OS.get_environment("PW3D_SHOT")
 	for f in 40: await get_tree().process_frame
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
+	if OS.get_environment("PW3D_TEST") != "":
+		# Gather: stand by the nearest few objects and act on them.
+		var got := 0
+		for n in 12:
+			if Flora.objects.is_empty(): break
+			var best: Array = Flora.objects[0]
+			for o in Flora.objects:
+				if o[1].distance_to(player.global_position) < best[1].distance_to(player.global_position) and not o[0].begins_with("petals"): best = o
+			player.global_position = best[1] + Vector3(0, 0.3, -1.0)
+			player.facing = 0
+			survival.act()
+			got += 1
+		survival.bag["LOG"] = survival.bag.get("LOG", 0) + 4
+		survival.bag["GRASS"] = survival.bag.get("GRASS", 0) + 3
+		survival.craft(Survival.RECIPES[1])
+		survival.craft(Survival.RECIPES[0])
+		print("TEST bag ", survival.bag, " placed ", survival.placed.get_child_count())
+		camera.global_position = player.global_position + CAM_OFFSET
+		for f in 20: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(prefix + "_craft.png")
+		if not gen.caves.is_empty():
+			var c: Vector2i = gen.caves[0]
+			player.global_position = Vector3(c.x + 0.5, gen.heights[c.y * IslandGen.SIZE + c.x] + 0.2, c.y + 1.5)
+			camera.global_position = player.global_position + CAM_OFFSET
+			for f in 20: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_mouth.png")
+			_enter_cave(0)
+			for f in 40: await get_tree().process_frame
+			player.global_position += Vector3(0, 0, -5)
+			camera.global_position = player.global_position + CAM_OFFSET
+			for f in 20: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_cave.png")
+			print("TEST cave y ", player.global_position)
+			_leave_cave(true)
+		player.process_mode = Node.PROCESS_MODE_DISABLED
+		set_process(false)
+		get_tree().quit()
+		return
 	# Walk-free teleport to the steepest spot near the centre.
 	var best := 0.0
 	var at := gen.spawn
