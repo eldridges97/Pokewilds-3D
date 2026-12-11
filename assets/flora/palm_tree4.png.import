@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c8yueljpwkqw0"
-path="res://.godot/imported/tree_round.png-853f90531c7edd123a8b41f668f96933.ctex"
+uid="uid://4jvxoblp7klb"
+path="res://.godot/imported/palm_tree4.png-1240a925c3f5f1038d45e495c3929c33.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/tree_round.png"
-dest_files=["res://.godot/imported/tree_round.png-853f90531c7edd123a8b41f668f96933.ctex"]
+source_file="res://assets/flora/palm_tree4.png"
+dest_files=["res://.godot/imported/palm_tree4.png-1240a925c3f5f1038d45e495c3929c33.ctex"]
 
 [params]
 

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cil4llexj4f5d"
-path="res://.godot/imported/tree_spruce.png-c4b2edaae168668e5d7d5cc3e2178df2.ctex"
+uid="uid://b2hc5gnrrv80x"
+path="res://.godot/imported/tree_large1_birch1.png-b0d42ccac470ddf1f287116b8349adfd.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/tree_spruce.png"
-dest_files=["res://.godot/imported/tree_spruce.png-c4b2edaae168668e5d7d5cc3e2178df2.ctex"]
+source_file="res://assets/flora/tree_large1_birch1.png"
+dest_files=["res://.godot/imported/tree_large1_birch1.png-b0d42ccac470ddf1f287116b8349adfd.ctex"]
 
 [params]
 

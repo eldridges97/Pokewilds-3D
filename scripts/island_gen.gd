@@ -510,6 +510,8 @@ func _ground() -> void:
 	strip_id.resize(SIZE * SIZE)
 	var patch := _noise(11, 1.0 / 9.0, 2)
 	var volcanic := type in ["volcanic", "hotspot", "arc"]
+	# Haunted woods: a few dark patches inside the forest.
+	var haunt := _noise(12, 1.0 / 40.0, 2)
 	for j in SIZE:
 		for i in SIZE:
 			var k := j * SIZE + i
@@ -543,7 +545,7 @@ func _ground() -> void:
 			elif m > 0.74 and h < 1.6:
 				g = G.SWAMP_MUD if n > 0.25 else G.SWAMP_GRASS
 			elif m > 0.58:
-				g = G.TALL
+				g = G.HAUNTED if haunt.get_noise_2d(i, j) > 0.5 and t < 0.55 else G.TALL
 			elif n > 0.62:
 				g = G.DIRT
 			if type == "karst" and h > 2.0: g = G.FLOOR

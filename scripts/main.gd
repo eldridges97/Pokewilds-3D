@@ -222,7 +222,8 @@ func _build_world() -> void:
 	body.position = Vector3((IslandGen.SIZE - 1) * 0.5, 0, (IslandGen.SIZE - 1) * 0.5)
 	body.add_child(shape)
 	world_root.add_child(body)
-	_place_trees()
+	var flora := Flora.place(gen, world_root, seed_value)
+	print("Flora %d" % flora)
 	var sp := gen.spawn
 	player.global_position = Vector3(sp.x, gen.height_at(sp.x, sp.y) + 0.3, sp.y)
 	player.velocity = Vector3.ZERO
@@ -258,56 +259,6 @@ func _ground_layers() -> Texture2DArray:
 	_layers = Texture2DArray.new()
 	_layers.create_from_images(images)
 	return _layers
-
-func _place_trees() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value
-	# kind: [texture, width, height] in metres (16 px = 1.5 m)
-	var kinds := {"round": ["tree_round", 3.0, 4.6], "spruce": ["tree_spruce", 1.5, 3.0], "palm": ["tree_palm", 3.0, 3.75]}
-	var spots := {"round": [], "spruce": [], "palm": []}
-	var s := IslandGen.SIZE
-	for j in range(2, s - 2):
-		for i in range(2, s - 2):
-			var k := j * s + i
-			var ground := gen.ground_at(k)
-			if ground == "": continue
-			var chance: float = {"forest": 0.05, "grass": 0.008, "cold": 0.03, "desert": 0.002, "beach": 0.01}[ground]
-			if rng.randf() >= chance: continue
-			var h := gen.heights
-			if absf(h[k + 1] - h[k - 1]) > 0.5 or absf(h[k + s] - h[k - s]) > 0.5: continue
-			var kind := "spruce" if ground == "cold" else ("palm" if ground in ["beach", "desert"] or gen.temp[k] > 0.68 else "round")
-			spots[kind].append(Vector3(i + rng.randf_range(-0.3, 0.3), h[k], j + rng.randf_range(-0.3, 0.3)))
-	for kind in spots:
-		var list: Array = spots[kind]
-		if list.is_empty(): continue
-		var quad := QuadMesh.new()
-		quad.size = Vector2(kinds[kind][1], kinds[kind][2])
-		quad.center_offset = Vector3(0, kinds[kind][2] * 0.5, 0)
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = quad
-		mm.instance_count = list.size()
-		for n in list.size():
-			var sc := rng.randf_range(0.9, 1.15)
-			mm.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3(sc, sc, sc)), list[n]))
-		var mmi := MultiMeshInstance3D.new()
-		mmi.multimesh = mm
-		var m := ShaderMaterial.new()
-		m.shader = load("res://shaders/sprite.gdshader")
-		m.set_shader_parameter("tex", load("res://assets/%s.png" % kinds[kind][0]))
-		mmi.material_override = m
-		world_root.add_child(mmi)
-		# Trunks block the player.
-		var body := StaticBody3D.new()
-		for p in list:
-			var cs := CollisionShape3D.new()
-			var cyl := CylinderShape3D.new()
-			cyl.radius = 0.35
-			cyl.height = 2.0
-			cs.shape = cyl
-			cs.position = p + Vector3(0, 1.0, 0)
-			body.add_child(cs)
-		world_root.add_child(body)
 
 ## Test hook: PW3D_SHOT=<prefix> saves screenshots after the island is built
 ## (at the spawn, at a cliff, and an overview), then quits.
