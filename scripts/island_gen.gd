@@ -1,32 +1,56 @@
 class_name IslandGen
 extends RefCounted
-## Island as data: a height map in metres and a ground colour per sample.
-## No tiles. Shape, climate and type biases follow the old 2D generator
-## (island_noise_generator.gd _build_fields); terraces are new.
+## Island as data: a height map in metres, water, and a ground colour per
+## sample. No tiles. Island types, shapes and climate follow the old 2D
+## generator (island_noise_generator.gd); terraces, lakes and rivers are new.
 
-const SIZE := 256          # samples per side, 1 m apart
+const SIZE := 320          # samples per side, 1 m apart
 const LEVEL_H := 2.0       # metres per terrace level
 const CLIFF_W := 0.5       # horizontal width of a cliff face, metres
-const LEVELS := 5.0        # height scale: raw height 1.0 = this many levels
+const LEVELS := 5.0        # raw height 1.0 = this many levels
 const SHORE_Y := 0.35      # flat lowland height above the sea
+const FINE := 2            # render samples per metre
+const FS := (SIZE - 1) * FINE + 1
+const NO_WATER := -1000.0
 
-const TYPES := ["classic", "volcanic", "frozen", "desert", "jungle", "lakeland"]
-const TEMP_BIAS := {"frozen": -0.35, "desert": 0.20, "jungle": 0.15, "volcanic": 0.10}
-const MOIST_BIAS := {"desert": -0.15, "jungle": 0.20, "lakeland": 0.15, "volcanic": -0.05}
+const TYPES := ["classic", "volcanic", "frozen", "desert", "jungle", "lakeland",
+	"archipelago", "isles", "twin", "hotspot", "arc", "atoll", "caldera",
+	"fjordland", "karst", "barrier"]
+const TEMP_BIAS := {"frozen": -0.35, "desert": 0.20, "jungle": 0.15, "volcanic": 0.10,
+	"hotspot": 0.12, "arc": -0.22, "atoll": 0.20, "fjordland": -0.30, "karst": 0.15}
+const MOIST_BIAS := {"desert": -0.15, "jungle": 0.20, "lakeland": 0.15, "volcanic": -0.05,
+	"hotspot": 0.10, "atoll": 0.10, "fjordland": 0.30, "karst": 0.25, "barrier": 0.15}
+const LAKES := {"lakeland": 7, "classic": 2, "jungle": 2, "frozen": 2, "volcanic": 1,
+	"isles": 2, "twin": 2, "fjordland": 2, "karst": 1, "barrier": 2, "hotspot": 1}
+const RIVERS := {"classic": 3, "lakeland": 4, "jungle": 5, "frozen": 2, "volcanic": 2,
+	"desert": 1, "isles": 3, "twin": 3, "hotspot": 3, "fjordland": 3, "karst": 3,
+	"barrier": 3, "caldera": 2, "archipelago": 3}
 
 var seed_value := 0
 var type := "classic"
-var heights := PackedFloat32Array()   # y in metres, SIZE * SIZE (collision)
-const FINE := 2                       # render samples per metre
-const FS := (SIZE - 1) * FINE + 1
-var fine_heights := PackedFloat32Array()
-var fine_colors := PackedColorArray()
+var rng := RandomNumberGenerator.new()
+# Coarse grid (collision, climate, water), SIZE * SIZE.
+var levels := PackedFloat32Array()    # raw height in levels
 var grads := PackedFloat32Array()
-var colors := PackedColorArray()      # ground colour per sample
-var levels := PackedFloat32Array()    # raw height in levels (before terracing)
+var heights := PackedFloat32Array()   # ground y in metres after carving
+var carve := PackedFloat32Array()     # metres removed by lakes and rivers
+var water := PackedFloat32Array()     # water surface y, or NO_WATER
+var water_kind := PackedByteArray()   # 0 none, 1 sea, 2 lake, 3 river
+var colors := PackedColorArray()
 var temp := PackedFloat32Array()
 var moist := PackedFloat32Array()
+# Render grid, FINE samples per metre.
+var fine_heights := PackedFloat32Array()
+var fine_colors := PackedColorArray()
+var fine_water := PackedFloat32Array()  # inland water surface or NO_WATER
 var spawn := Vector2.ZERO
+var lake_count := 0
+var river_count := 0
+# Landmass plan (relative to the grid centre, metres).
+var centers: Array[Vector2] = []
+var radii: Array[float] = []
+var bumps: Array[float] = []
+var climate_axis := Vector2.ZERO
 
 func _noise(offset: int, frequency: float, octaves: int) -> FastNoiseLite:
 	var n := FastNoiseLite.new()
@@ -39,52 +63,235 @@ func _noise(offset: int, frequency: float, octaves: int) -> FastNoiseLite:
 
 func generate(new_seed: int, new_type := "") -> void:
 	seed_value = new_seed
-	var rng := RandomNumberGenerator.new()
 	rng.seed = new_seed
 	type = new_type if new_type != "" else TYPES[rng.randi() % TYPES.size()]
 	var n := SIZE * SIZE
-	heights.resize(n); colors.resize(n); levels.resize(n); temp.resize(n); moist.resize(n)
-	var r := SIZE * 0.36
-	var height_noise := _noise(1, 1.0 / (r * 0.55) * 0.9, 5)
-	var warp_x := _noise(2, 1.0 / (r * 0.9), 2)
-	var warp_y := _noise(3, 1.0 / (r * 0.9), 2)
-	var moist_noise := _noise(4, 1.0 / (r * 0.9), 3)
-	var temp_noise := _noise(5, 1.0 / r, 2)
-	var ramp_noise := _noise(6, 1.0 / 28.0, 2)
-	var dry_dir := Vector2.from_angle(rng.randf() * TAU)
-	var warm_dir := Vector2.from_angle(rng.randf() * TAU)
-	var amplitude := 0.55 if type == "volcanic" else 0.45
-	var falloff := 1.0
-	var bump := 0.9 if type == "volcanic" else 0.35
-	var tb: float = TEMP_BIAS.get(type, 0.0)
-	var mb: float = MOIST_BIAS.get(type, 0.0)
-	var c := Vector2(SIZE, SIZE) * 0.5
-	for j in SIZE:
-		for i in SIZE:
-			var x := float(i) - c.x
-			var y := float(j) - c.y
-			var wx := x + warp_x.get_noise_2d(x, y) * r * 0.30
-			var wy := y + warp_y.get_noise_2d(x, y) * r * 0.30
-			var d := Vector2(wx, wy).length() / r
-			var shape := 1.0 - d * d * falloff
-			var core := maxf(0.0, 1.0 - Vector2(x, y).length() / (r * 0.45))
-			var e := height_noise.get_noise_2d(wx, wy)
-			var k := j * SIZE + i
-			var h := 0.6 * shape + amplitude * e - 0.15 + bump * core * core
-			levels[k] = h * LEVELS
-			moist[k] = clampf(0.5 + 0.55 * moist_noise.get_noise_2d(x, y) + 0.22 * (x * dry_dir.x + y * dry_dir.y) / r + mb, 0.0, 1.0)
-			temp[k] = clampf(0.5 + 0.45 * temp_noise.get_noise_2d(x, y) + 0.15 * (x * warm_dir.x + y * warm_dir.y) / r + tb, 0.0, 1.0)
-	_terrace(ramp_noise)
+	levels.resize(n); grads.resize(n); heights.resize(n); carve.resize(n)
+	water.resize(n); temp.resize(n); moist.resize(n); colors.resize(n)
+	carve.fill(0.0)
+	water.fill(NO_WATER)
+	water_kind.resize(n); water_kind.fill(0)
+	_plan()
+	_fields()
+	match type:
+		"fjordland": _fjords()
+		"karst": _karst_towers()
+		"barrier": _barrier_islands()
+	_terrace()
+	_lakes()
+	_rivers()
+	for k in n:
+		if water_kind[k] == 0 and heights[k] < 0.0:
+			water[k] = 0.0
+			water_kind[k] = 1
 	_paint()
-	_fine(ramp_noise)
+	_fine()
 	_pick_spawn()
 
-## Flat terraces with steep faces of about CLIFF_W metres wherever the level
-## changes; where the ramp noise is high the ground slopes instead, so
-## each terrace has walkable ways up. Contours follow the smooth noise, so
-## no grid stair-steps.
-func _terrace(ramp_noise: FastNoiseLite) -> void:
-	grads.resize(SIZE * SIZE)
+# --- Landmass plans -------------------------------------------------------
+
+func _plan() -> void:
+	var s := float(SIZE)
+	centers.clear(); radii.clear(); bumps.clear()
+	var bump := 0.9 if type in ["volcanic", "hotspot", "arc"] else 0.35
+	match type:
+		"archipelago":
+			_scatter(rng.randi_range(6, 9), s * 0.06, s * 0.12, s * 0.36)
+		"isles":
+			_scatter(rng.randi_range(3, 4), s * 0.10, s * 0.14, s * 0.42)
+		"twin":
+			var axis := Vector2.from_angle(rng.randf() * TAU)
+			_add(axis * s * 0.2, s * 0.19, 0.35)
+			_add(-axis * s * 0.2, s * 0.18, 0.35)
+			climate_axis = axis
+		"hotspot":
+			# Youngest island first: biggest, with a tall volcano; older ones
+			# worn down behind it along the chain.
+			var dir := Vector2.from_angle(rng.randf() * TAU)
+			var r := s * 0.16
+			var p := -dir * s * 0.28
+			for i in 5:
+				_add(p, r, 1.0 - i * 0.22)
+				p += dir * (r + r * 0.72 + 10.0)
+				r *= 0.72
+		"arc":
+			var start := rng.randf() * TAU
+			var count := rng.randi_range(6, 8)
+			for i in count:
+				var a := start + (float(i) / (count - 1) - 0.5) * 2.2
+				_add(Vector2.from_angle(a) * s * 0.30 - Vector2.from_angle(start) * s * 0.12, s * rng.randf_range(0.05, 0.085), 0.9)
+		"atoll", "caldera":
+			_add(Vector2.ZERO, s * 0.34, 0.0)
+		"barrier":
+			_add(Vector2.ZERO, s * 0.28, bump)
+		_:
+			_add(Vector2.ZERO, s * 0.36, bump)
+
+func _add(c: Vector2, r: float, b: float) -> void:
+	centers.append(c); radii.append(r); bumps.append(b)
+
+func _scatter(count: int, rmin: float, rmax: float, spread: float) -> void:
+	var tries := 0
+	while centers.size() < count and tries < 400:
+		tries += 1
+		var r := rng.randf_range(rmin, rmax)
+		var c := Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * (spread - r)
+		var ok := true
+		for i in centers.size():
+			if c.distance_to(centers[i]) < r + radii[i] + 12.0:
+				ok = false
+				break
+		if ok:
+			_add(c, r, 0.35 if r > rmin * 1.4 else 0.15)
+
+# --- Height and climate ---------------------------------------------------
+
+func _fields() -> void:
+	var r_mean := 0.0
+	for r in radii: r_mean += r
+	r_mean /= radii.size()
+	var r_all := float(SIZE) * 0.36
+	var height_noise := _noise(1, 1.0 / (r_all * 0.5), 5)
+	var warp_x := _noise(2, 1.0 / (r_mean * 0.9), 2)
+	var warp_y := _noise(3, 1.0 / (r_mean * 0.9), 2)
+	var moist_noise := _noise(4, 1.0 / (r_all * 0.9), 3)
+	var temp_noise := _noise(5, 1.0 / r_all, 2)
+	var gap_noise := _noise(7, 1.0 / 14.0, 1)
+	var dry_dir := Vector2.from_angle(rng.randf() * TAU)
+	var warm_dir := Vector2.from_angle(rng.randf() * TAU)
+	var pull := 0.15
+	if climate_axis != Vector2.ZERO:
+		warm_dir = climate_axis
+		dry_dir = -climate_axis
+		pull = 0.40
+	var amplitude := 0.55 if type == "volcanic" else 0.45
+	var tb: float = TEMP_BIAS.get(type, 0.0)
+	var mb: float = MOIST_BIAS.get(type, 0.0)
+	var half := SIZE * 0.5
+	var warp := r_mean * (0.30 if centers.size() == 1 else 0.20)
+	var breach := rng.randf() * TAU
+	for j in SIZE:
+		for i in SIZE:
+			var x := float(i) - half
+			var y := float(j) - half
+			var wx := x + warp_x.get_noise_2d(x, y) * warp
+			var wy := y + warp_y.get_noise_2d(x, y) * warp
+			var e := height_noise.get_noise_2d(wx, wy)
+			var k := j * SIZE + i
+			var h: float
+			if type == "atoll":
+				h = _atoll(Vector2(wx, wy), radii[0], e, gap_noise)
+			elif type == "caldera":
+				h = _caldera(Vector2(wx, wy), radii[0], e, breach)
+			else:
+				var q := INF
+				var nearest := 0
+				for c in centers.size():
+					var qc := Vector2(wx, wy).distance_to(centers[c]) / radii[c]
+					if qc < q:
+						q = qc
+						nearest = c
+				var shape := 1.0 - q * q
+				var core := maxf(0.0, 1.0 - Vector2(x, y).distance_to(centers[nearest]) / (radii[nearest] * 0.45))
+				# Small islands: less noise and a lower sea cut, so the sea does
+				# not swallow them.
+				var small := clampf(1.0 - radii[nearest] / (SIZE * 0.3), 0.0, 1.0)
+				h = 0.6 * shape + amplitude * (1.0 - 0.4 * small) * e - 0.15 + 0.12 * small + bumps[nearest] * core * core
+			levels[k] = h * LEVELS
+			moist[k] = clampf(0.5 + 0.55 * moist_noise.get_noise_2d(x, y) + 0.22 * (x * dry_dir.x + y * dry_dir.y) / r_all + mb, 0.0, 1.0)
+			temp[k] = clampf(0.5 + 0.45 * temp_noise.get_noise_2d(x, y) + pull * (x * warm_dir.x + y * warm_dir.y) / r_all + tb, 0.0, 1.0)
+
+## An atoll: a low ring of sandy islets round a shallow lagoon, broken by
+## passes.
+func _atoll(p: Vector2, r: float, e: float, gap_noise: FastNoiseLite) -> float:
+	var d := p.length()
+	var ring := r * 0.8
+	var width := 5.0 + 3.0 * e
+	var across := (d - ring) / width
+	var land := 0.16 - across * across * 0.16
+	if gap_noise.get_noise_2d(p.x, p.y) > 0.35:
+		land -= 0.2
+	var lagoon := -0.05 if d < ring else -0.05 - (d - ring) / r * 0.6
+	return maxf(land, lagoon)
+
+## A caldera: a ring of high, steep crater walls round a flooded crater,
+## broken on one side where the sea came in.
+func _caldera(p: Vector2, r: float, e: float, breach: float) -> float:
+	var d := p.length() / r
+	var wall := 1.0 - absf(d - 0.62) / 0.30
+	var h := -0.35 + maxf(0.0, wall) * (0.85 + 0.25 * e)
+	if d > 0.62:
+		h = maxf(h, 0.45 * (1.0 - (d - 0.6) / 0.45) + 0.2 * e)
+		h = minf(h, 0.3 - (d - 0.95) * 2.5)
+	var gap := absf(angle_difference(p.angle(), breach))
+	if gap < 0.22 and d < 1.1:
+		h = minf(h, -0.2)
+	return h
+
+## Fjords: long, narrow sea inlets winding in from the coast, walled by
+## the terraces on both sides.
+func _fjords() -> void:
+	var count := rng.randi_range(6, 9)
+	for f in count:
+		var a := rng.randf() * TAU
+		var p := Vector2(SIZE, SIZE) * 0.5 + Vector2.from_angle(a) * float(SIZE) * 0.45
+		var heading := a + PI
+		var length := rng.randi_range(70, 120)
+		var width := rng.randf_range(3.0, 5.0)
+		for step in length:
+			heading += rng.randf_range(-0.12, 0.12)
+			p += Vector2.from_angle(heading)
+			var w := width * (1.0 - float(step) / length * 0.6)
+			_stamp_min(p, w + 2.0, func(d: float) -> float: return -2.0 + 2.2 * smoothstep(w * 0.6, w + 2.0, d))
+
+## Karst: steep limestone towers, many standing in the sea.
+func _karst_towers() -> void:
+	var count := rng.randi_range(30, 45)
+	for t in count:
+		var p := Vector2(SIZE, SIZE) * 0.5 + Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * float(SIZE) * 0.44
+		var r := rng.randf_range(3.0, 7.0)
+		var top := rng.randf_range(2.6, 5.5)
+		_stamp_max(p, r + 1.5, func(d: float) -> float: return top * (1.0 - smoothstep(r * 0.7, r + 1.5, d)) - 0.5)
+
+## Barrier islands: long low sandy strips offshore, parallel to the coast.
+func _barrier_islands() -> void:
+	var count := rng.randi_range(3, 5)
+	var ring := radii[0] + 22.0
+	for b in count:
+		var a0 := rng.randf() * TAU
+		var arc := rng.randf_range(0.35, 0.6)
+		for step in 80:
+			var a := a0 + arc * step / 79.0
+			var p := Vector2(SIZE, SIZE) * 0.5 + Vector2.from_angle(a) * (ring + sin(step * 0.15) * 3.0)
+			var w := 3.5 * sin(PI * step / 79.0) + 0.5
+			_stamp_max(p, w + 2.0, func(d: float) -> float: return 0.9 * (1.0 - d / (w + 2.0)) - 0.3)
+
+func _stamp_min(p: Vector2, reach: float, f: Callable) -> void:
+	for j in range(maxi(0, int(p.y - reach)), mini(SIZE, int(p.y + reach) + 2)):
+		for i in range(maxi(0, int(p.x - reach)), mini(SIZE, int(p.x + reach) + 2)):
+			var d := Vector2(i, j).distance_to(p)
+			if d <= reach:
+				var k := j * SIZE + i
+				levels[k] = minf(levels[k], f.call(d))
+
+func _stamp_max(p: Vector2, reach: float, f: Callable) -> void:
+	for j in range(maxi(0, int(p.y - reach)), mini(SIZE, int(p.y + reach) + 2)):
+		for i in range(maxi(0, int(p.x - reach)), mini(SIZE, int(p.x + reach) + 2)):
+			var d := Vector2(i, j).distance_to(p)
+			if d <= reach:
+				var k := j * SIZE + i
+				levels[k] = maxf(levels[k], f.call(d))
+
+# --- Terraces -------------------------------------------------------------
+
+var _ramp_noise: FastNoiseLite
+
+## Flat terraces with steep faces CLIFF_W metres wide wherever the level
+## changes; where the ramp noise is high the ground slopes instead, so each
+## terrace has walkable ways up. Contours follow the smooth noise, so no
+## grid stair-steps.
+func _terrace() -> void:
+	_ramp_noise = _noise(6, 1.0 / 28.0, 2)
 	for j in SIZE:
 		for i in SIZE:
 			var k := j * SIZE + i
@@ -94,23 +301,206 @@ func _terrace(ramp_noise: FastNoiseLite) -> void:
 	for j in SIZE:
 		for i in SIZE:
 			var k := j * SIZE + i
-			heights[k] = _shape(levels[k], grads[k], ramp_noise.get_noise_2d(i, j))
+			heights[k] = _shape(levels[k], grads[k], _ramp_noise.get_noise_2d(i, j))
 
 func _shape(h: float, grad: float, ramp_n: float) -> float:
 	if h <= 0.0:
-		return h * 1.5
+		return h * 3.0
 	var w := clampf(grad * CLIFF_W, 0.01, 1.0)
 	w = lerpf(w, 1.0, smoothstep(0.48, 0.62, ramp_n))
 	var f := floorf(h)
 	var t := f + smoothstep(1.0 - w, 1.0, h - f)
 	return SHORE_Y * smoothstep(0.0, 0.25, h) + t * LEVEL_H
 
-## Render grid, FINE samples per metre: levels, gradient and colour are
-## interpolated, the terrace shape is applied again at this detail, so cliff
-## faces are half a metre wide instead of a whole metre.
-func _fine(ramp_noise: FastNoiseLite) -> void:
+func _lower(k: int, y: float) -> void:
+	if y < heights[k]:
+		carve[k] += heights[k] - y
+		heights[k] = y
+
+# --- Lakes ----------------------------------------------------------------
+
+## Lakes sit in a terrace: the water is a little below the rim, the bed
+## deepens towards the middle.
+func _lakes() -> void:
+	var want: int = LAKES.get(type, 0)
+	var lake_noise := _noise(8, 1.0 / 9.0, 2)
+	var seeds: Array[Vector2i] = []
+	var tries := 0
+	while seeds.size() < want and tries < 600:
+		tries += 1
+		var c := Vector2i(rng.randi_range(24, SIZE - 25), rng.randi_range(24, SIZE - 25))
+		var k := c.y * SIZE + c.x
+		var lv := levels[k]
+		if lv < 0.6 or lv > LEVELS * 0.8 or water_kind[k] != 0:
+			continue
+		var far := true
+		for s in seeds:
+			if Vector2(s).distance_to(Vector2(c)) < 45.0: far = false
+		if not far: continue
+		# The whole basin must stay on this terrace and away from the sea.
+		var r := rng.randf_range(6.0, 12.0) * (1.3 if type == "lakeland" else 1.0)
+		var f := floorf(lv)
+		var ok := true
+		for a in 16:
+			var p := Vector2(c) + Vector2.from_angle(a * TAU / 16.0) * (r + 3.0)
+			var pk := int(p.y) * SIZE + int(p.x)
+			if levels[pk] < 0.3 or floorf(levels[pk]) < f:
+				ok = false
+				break
+		if not ok: continue
+		seeds.append(c)
+		var cells := []
+		var rim := INF
+		var reach := int(r * 1.5) + 2
+		for j in range(c.y - reach, c.y + reach + 1):
+			for i in range(c.x - reach, c.x + reach + 1):
+				var d := Vector2(i, j).distance_to(Vector2(c))
+				var wob := r * (1.0 + 0.4 * lake_noise.get_noise_2d(i, j))
+				var m := 1.0 - d / wob
+				var ck := j * SIZE + i
+				if m > 0.0 and floorf(levels[ck]) >= f:
+					cells.append([ck, m])
+				elif m > -0.25:
+					rim = minf(rim, heights[ck])
+		var surface := minf(rim, heights[k]) - 0.3
+		for cell in cells:
+			var ck: int = cell[0]
+			var m: float = cell[1]
+			_lower(ck, surface - 0.25 - 2.2 * pow(m, 0.6))
+			water[ck] = surface
+			water_kind[ck] = 2
+	lake_count = seeds.size()
+
+# --- Rivers ---------------------------------------------------------------
+
+## Rivers run downhill from the high ground to a lake or the sea, cutting a
+## channel; where they drop off a terrace, the water pours down the face.
+func _rivers() -> void:
+	var want: int = RIVERS.get(type, 1)
+	var meander := _noise(9, 1.0 / 18.0, 1)
+	var sources: Array[Vector2] = []
+	var tries := 0
+	while river_count < want and tries < 300:
+		tries += 1
+		var c := Vector2(rng.randi_range(20, SIZE - 21), rng.randi_range(20, SIZE - 21))
+		var k := int(c.y) * SIZE + int(c.x)
+		if levels[k] < LEVELS * 0.45 or water_kind[k] != 0: continue
+		var far := true
+		for s in sources:
+			if s.distance_to(c) < 50.0: far = false
+		if not far: continue
+		var path := _trace(c, meander)
+		if path.is_empty(): continue
+		sources.append(c)
+		_cut_river(path)
+		river_count += 1
+
+func _sample(arr: PackedFloat32Array, p: Vector2) -> float:
+	var i := clampi(int(p.x), 0, SIZE - 2)
+	var j := clampi(int(p.y), 0, SIZE - 2)
+	var tx := clampf(p.x - i, 0.0, 1.0)
+	var ty := clampf(p.y - j, 0.0, 1.0)
+	var k := j * SIZE + i
+	return lerpf(lerpf(arr[k], arr[k + 1], tx), lerpf(arr[k + SIZE], arr[k + SIZE + 1], tx), ty)
+
+func _trace(start: Vector2, meander: FastNoiseLite) -> PackedVector2Array:
+	var path := PackedVector2Array()
+	var p := start
+	var dir := Vector2.ZERO
+	for step in 600:
+		path.append(p)
+		var k := int(p.y) * SIZE + int(p.x)
+		if levels[k] < 0.0 or water_kind[k] == 2:
+			return path if path.size() >= 30 else PackedVector2Array()
+		var gx := _sample(levels, p + Vector2(1.5, 0)) - _sample(levels, p - Vector2(1.5, 0))
+		var gy := _sample(levels, p + Vector2(0, 1.5)) - _sample(levels, p - Vector2(0, 1.5))
+		var down := -Vector2(gx, gy)
+		if down.length() > 0.01:
+			down = down.normalized()
+		else:
+			down = dir
+		if dir == Vector2.ZERO: dir = down
+		if dir == Vector2.ZERO: return PackedVector2Array()
+		dir = (dir * 0.6 + down * 0.4 + dir.orthogonal() * meander.get_noise_2d(p.x, p.y) * 0.5).normalized()
+		p += dir
+		if p.x < 2 or p.y < 2 or p.x > SIZE - 3 or p.y > SIZE - 3:
+			return PackedVector2Array()
+	return PackedVector2Array()
+
+func _cut_river(path: PackedVector2Array) -> void:
+	var surface := INF
+	var best := {}
+	for n in path.size():
+		var p := path[n]
+		# The water never runs uphill: where the ground rises the channel cuts
+		# deeper instead.
+		surface = minf(surface, _sample(heights, p) - 0.15)
+		var w := minf(1.4 + n * 0.012, 3.5)
+		for j in range(int(p.y - w) - 1, int(p.y + w) + 2):
+			for i in range(int(p.x - w) - 1, int(p.x + w) + 2):
+				var d := Vector2(i, j).distance_to(p)
+				if d > w: continue
+				var k := j * SIZE + i
+				if water_kind[k] == 2: continue
+				if not best.has(k) or d < best[k][0]:
+					best[k] = [d, surface, w]
+	for k in best:
+		var d: float = best[k][0]
+		var s: float = best[k][1]
+		var w: float = best[k][2]
+		_lower(k, s - 0.15 - 0.45 * (1.0 - (d / w) * (d / w)))
+		water[k] = s if water_kind[k] != 3 else maxf(water[k], s)
+		water_kind[k] = 3
+
+# --- Colour ---------------------------------------------------------------
+
+const SAND := Color(0.93, 0.85, 0.62)
+const GRASS := Color(0.45, 0.72, 0.33)
+const FOREST := Color(0.27, 0.52, 0.27)
+const JUNGLE := Color(0.20, 0.47, 0.24)
+const DESERT := Color(0.89, 0.74, 0.47)
+const SNOW := Color(0.93, 0.95, 0.98)
+const TUNDRA := Color(0.62, 0.70, 0.58)
+const ASH := Color(0.36, 0.33, 0.33)
+const BED := Color(0.62, 0.58, 0.46)
+const SEABED := Color(0.80, 0.78, 0.62)
+
+func _paint() -> void:
+	for k in SIZE * SIZE:
+		var h := levels[k]
+		var y := heights[k]
+		if water_kind[k] == 1:
+			colors[k] = SEABED.lerp(Color(0.45, 0.55, 0.50), clampf(-y / 6.0, 0.0, 1.0))
+			continue
+		if water_kind[k] >= 2:
+			colors[k] = BED
+			continue
+		var t := temp[k] - y * 0.010
+		var m := moist[k]
+		var col := GRASS
+		col = col.lerp(FOREST, smoothstep(0.55, 0.70, m))
+		col = col.lerp(JUNGLE, smoothstep(0.62, 0.75, t) * smoothstep(0.6, 0.75, m))
+		col = col.lerp(DESERT, smoothstep(0.58, 0.70, t) * (1.0 - smoothstep(0.30, 0.40, m)))
+		col = col.lerp(TUNDRA, 1.0 - smoothstep(0.22, 0.32, t))
+		col = col.lerp(SNOW, 1.0 - smoothstep(0.10, 0.18, t))
+		if type in ["volcanic", "hotspot", "arc"]:
+			col = col.lerp(ASH, smoothstep(4.0, 6.0, h))
+		if type == "atoll":
+			col = col.lerp(SAND, 0.55)
+		col = col.lerp(SAND, 1.0 - smoothstep(0.15, 0.30, h))
+		if carve[k] > 0.05:
+			col = col.lerp(BED, 0.5)
+		colors[k] = col
+
+# --- Render grid ----------------------------------------------------------
+
+## FINE samples per metre: levels, gradient, carving and colour are
+## interpolated and the terrace shape applied again at this detail, so cliff
+## faces are half a metre wide.
+func _fine() -> void:
 	fine_heights.resize(FS * FS)
 	fine_colors.resize(FS * FS)
+	fine_water.resize(FS * FS)
 	var inv := 1.0 / FINE
 	for fj in FS:
 		var y := fj * inv
@@ -121,66 +511,64 @@ func _fine(ramp_noise: FastNoiseLite) -> void:
 			var i0 := mini(int(x), SIZE - 2)
 			var tx := x - i0
 			var k := j0 * SIZE + i0
-			var a := (1.0 - tx) * (1.0 - ty)
-			var b := tx * (1.0 - ty)
-			var c := (1.0 - tx) * ty
-			var d := tx * ty
-			var h := levels[k] * a + levels[k + 1] * b + levels[k + SIZE] * c + levels[k + SIZE + 1] * d
-			var g := grads[k] * a + grads[k + 1] * b + grads[k + SIZE] * c + grads[k + SIZE + 1] * d
+			var w0 := (1.0 - tx) * (1.0 - ty)
+			var w1 := tx * (1.0 - ty)
+			var w2 := (1.0 - tx) * ty
+			var w3 := tx * ty
+			var k1 := k + 1
+			var k2 := k + SIZE
+			var k3 := k + SIZE + 1
+			var h := levels[k] * w0 + levels[k1] * w1 + levels[k2] * w2 + levels[k3] * w3
+			var g := grads[k] * w0 + grads[k1] * w1 + grads[k2] * w2 + grads[k3] * w3
+			var cv := carve[k] * w0 + carve[k1] * w1 + carve[k2] * w2 + carve[k3] * w3
 			var fk := fj * FS + fi
-			fine_heights[fk] = _shape(h, g, ramp_noise.get_noise_2d(x, y))
-			fine_colors[fk] = colors[k] * a + colors[k + 1] * b + colors[k + SIZE] * c + colors[k + SIZE + 1] * d
-
-const SAND := Color(0.93, 0.85, 0.62)
-const GRASS := Color(0.45, 0.72, 0.33)
-const FOREST := Color(0.27, 0.52, 0.27)
-const JUNGLE := Color(0.20, 0.47, 0.24)
-const DESERT := Color(0.89, 0.74, 0.47)
-const SNOW := Color(0.93, 0.95, 0.98)
-const TUNDRA := Color(0.62, 0.70, 0.58)
-const ASH := Color(0.36, 0.33, 0.33)
-const SEABED := Color(0.35, 0.70, 0.78)
-const DEEP := Color(0.12, 0.33, 0.55)
-
-func _paint() -> void:
-	for k in SIZE * SIZE:
-		var h := levels[k]
-		var y := heights[k]
-		if h <= 0.0:
-			colors[k] = SAND.lerp(SEABED, clampf(-h * 3.0, 0.0, 1.0)).lerp(DEEP, clampf(-h * 0.8 - 0.3, 0.0, 1.0))
-			continue
-		var t := temp[k] - y * 0.010
-		var m := moist[k]
-		var col := GRASS
-		col = col.lerp(FOREST, smoothstep(0.55, 0.70, m))
-		col = col.lerp(JUNGLE, smoothstep(0.62, 0.75, t) * smoothstep(0.6, 0.75, m))
-		col = col.lerp(DESERT, smoothstep(0.58, 0.70, t) * (1.0 - smoothstep(0.30, 0.40, m)))
-		col = col.lerp(TUNDRA, 1.0 - smoothstep(0.22, 0.32, t))
-		col = col.lerp(SNOW, 1.0 - smoothstep(0.10, 0.18, t))
-		if type == "volcanic":
-			col = col.lerp(ASH, smoothstep(4.0, 6.0, h))
-		col = col.lerp(SAND, 1.0 - smoothstep(0.15, 0.30, h))
-		colors[k] = col
+			fine_heights[fk] = _shape(h, g, _ramp_noise.get_noise_2d(x, y)) - cv
+			fine_colors[fk] = colors[k] * w0 + colors[k1] * w1 + colors[k2] * w2 + colors[k3] * w3
+			var wy := 0.0
+			var ww := 0.0
+			if water_kind[k] >= 2: wy += water[k] * w0; ww += w0
+			if water_kind[k1] >= 2: wy += water[k1] * w1; ww += w1
+			if water_kind[k2] >= 2: wy += water[k2] * w2; ww += w2
+			if water_kind[k3] >= 2: wy += water[k3] * w3; ww += w3
+			fine_water[fk] = wy / ww if ww > 0.0 else NO_WATER
 
 func _pick_spawn() -> void:
 	var best := INF
-	for k in SIZE * SIZE:
-		var h := levels[k]
-		if h < 0.4 or h > 0.9:
-			continue
-		var p := Vector2(k % SIZE, k / SIZE)
-		var d := p.distance_to(Vector2(SIZE, SIZE) * 0.5)
-		if d < best:
-			best = d
-			spawn = p
+	var main := centers[0] + Vector2(SIZE, SIZE) * 0.5
+	spawn = main
+	for j in range(4, SIZE - 4):
+		for i in range(4, SIZE - 4):
+			var k := j * SIZE + i
+			var h := levels[k]
+			if h < 0.4 or h > 0.9 or water_kind[k] != 0:
+				continue
+			var d := Vector2(i, j).distance_to(main)
+			if d >= best: continue
+			# Open, flat ground all round (not a pit or a ledge).
+			var flat := true
+			for dj in range(-4, 5, 2):
+				for di in range(-4, 5, 2):
+					var kk := k + dj * SIZE + di
+					if absf(heights[kk] - heights[k]) > 0.3 or water_kind[kk] != 0:
+						flat = false
+			if flat:
+				best = d
+				spawn = Vector2(i, j)
 
 func height_at(x: float, z: float) -> float:
 	var i := clampi(int(round(x)), 0, SIZE - 1)
 	var j := clampi(int(round(z)), 0, SIZE - 1)
 	return heights[j * SIZE + i]
 
+## Depth of water at a point (0 on dry ground; deep beyond the map).
+func water_depth(x: float, z: float) -> float:
+	if x < 0 or z < 0 or x > SIZE - 1 or z > SIZE - 1: return 99.0
+	var k := clampi(int(round(z)), 0, SIZE - 1) * SIZE + clampi(int(round(x)), 0, SIZE - 1)
+	return maxf(0.0, water[k] - heights[k]) if water_kind[k] != 0 else 0.0
+
 ## Ground kind for props: "" none.
 func ground_at(k: int) -> String:
+	if water_kind[k] != 0 or carve[k] > 0.05: return ""
 	var h := levels[k]
 	if h < 0.0: return ""
 	if h < 0.3: return "beach" if temp[k] > 0.5 else ""

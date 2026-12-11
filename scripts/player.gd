@@ -11,6 +11,8 @@ var facing := 0                  # 0 down 1 up 2 left 3 right
 var anim_time := 0.0
 var sprite: MeshInstance3D
 var mat: ShaderMaterial
+var gen: IslandGen
+const WADE_MAX := 0.6   # deeper water stops you (Surf comes later)
 
 func _ready() -> void:
 	floor_max_angle = deg_to_rad(42.0)
@@ -49,7 +51,17 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= GRAVITY * delta
 	else:
 		velocity.y = -0.5
+	var before := global_position
 	move_and_slide()
+	# Keep out of deep water: undo the move, then try each axis alone so the
+	# player slides along the shore.
+	if gen != null and gen.water_depth(global_position.x, global_position.z) > WADE_MAX:
+		var after := global_position
+		global_position = Vector3(after.x, after.y, before.z)
+		if gen.water_depth(global_position.x, global_position.z) > WADE_MAX:
+			global_position = Vector3(before.x, after.y, after.z)
+			if gen.water_depth(global_position.x, global_position.z) > WADE_MAX:
+				global_position = before
 	var moving := dir.length() > 0.1
 	if moving:
 		if absf(dir.x) > absf(dir.y): facing = 2 if dir.x < 0 else 3

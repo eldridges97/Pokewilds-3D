@@ -14,6 +14,8 @@ var status: Label
 var stick: TouchStick
 var task_id := -1
 var built_chunks: Array = []
+var built_water: Array = []
+var sea_mat: ShaderMaterial
 var gen_ms := 0
 var seed_value := 0
 var type_index := -1
@@ -43,9 +45,10 @@ func _ready() -> void:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(2000, 2000)
 	water.mesh = plane
-	var wm := ShaderMaterial.new()
-	wm.shader = load("res://shaders/water.gdshader")
-	water.material_override = wm
+	sea_mat = ShaderMaterial.new()
+	sea_mat.shader = load("res://shaders/water.gdshader")
+	sea_mat.set_shader_parameter("size", float(IslandGen.SIZE))
+	water.material_override = sea_mat
 	water.position = Vector3(IslandGen.SIZE * 0.5, 0.0, IslandGen.SIZE * 0.5)
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water)
@@ -93,6 +96,7 @@ func _start(t: String) -> void:
 	var start := Time.get_ticks_msec()
 	gen = IslandGen.new()
 	built_chunks.clear()
+	built_water.clear()
 	var g := gen
 	var s := seed_value
 	task_id = WorkerThreadPool.add_task(func():
@@ -101,6 +105,7 @@ func _start(t: String) -> void:
 		for cj in n:
 			for ci in n:
 				built_chunks.append(TerrainBuilder.chunk_arrays(g, ci, cj))
+				built_water.append(TerrainBuilder.water_arrays(g, ci, cj))
 		gen_ms = Time.get_ticks_msec() - start)
 
 func _process(delta: float) -> void:
@@ -113,8 +118,9 @@ func _process(delta: float) -> void:
 		var target := player.global_position + CAM_OFFSET
 		camera.global_position = camera.global_position.lerp(target, minf(1.0, delta * 8.0))
 		camera.look_at(camera.global_position - CAM_OFFSET + Vector3(0, 0.6, 0))
-	info.text = "%d fps   %s island, seed %d   gen %d ms   draws %d" % [
-		Engine.get_frames_per_second(), gen.type if gen else "", seed_value, gen_ms,
+	info.text = "%d fps   %s island, seed %d   %d lakes %d rivers   gen %d ms   draws %d" % [
+		Engine.get_frames_per_second(), gen.type if gen else "", seed_value,
+		gen.lake_count if gen else 0, gen.river_count if gen else 0, gen_ms,
 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
 
 func _build_world() -> void:
@@ -131,6 +137,25 @@ func _build_world() -> void:
 		mi.material_override = mat
 		world_root.add_child(mi)
 	built_chunks.clear()
+	# Ground height texture: the sea and lakes read their depth from it.
+	var img := Image.create_from_data(IslandGen.SIZE, IslandGen.SIZE, false, Image.FORMAT_RF, gen.heights.to_byte_array())
+	var ground_tex := ImageTexture.create_from_image(img)
+	sea_mat.set_shader_parameter("ground", ground_tex)
+	var inland := ShaderMaterial.new()
+	inland.shader = load("res://shaders/water_inland.gdshader")
+	inland.set_shader_parameter("ground", ground_tex)
+	inland.set_shader_parameter("size", float(IslandGen.SIZE))
+	for arrays in built_water:
+		if arrays.is_empty(): continue
+		var wmesh := ArrayMesh.new()
+		wmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var wmi := MeshInstance3D.new()
+		wmi.mesh = wmesh
+		wmi.material_override = inland
+		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world_root.add_child(wmi)
+	built_water.clear()
+	player.gen = gen
 	# One height-map collider for the whole island (samples 1 m apart).
 	var body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
@@ -157,7 +182,7 @@ func _place_trees() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	# kind: [texture, width, height] in metres (16 px = 1.5 m)
-	var kinds := {"round": ["tree_round", 3.0, 5.25], "spruce": ["tree_spruce", 1.5, 3.0], "palm": ["tree_palm", 3.0, 3.75]}
+	var kinds := {"round": ["tree_round", 3.0, 4.6], "spruce": ["tree_spruce", 1.5, 3.0], "palm": ["tree_palm", 3.0, 3.75]}
 	var spots := {"round": [], "spruce": [], "palm": []}
 	var s := IslandGen.SIZE
 	for j in range(2, s - 2):
@@ -224,9 +249,28 @@ func _shot_run() -> void:
 	camera.global_position = player.global_position + CAM_OFFSET
 	for f in 40: await get_tree().process_frame
 	get_viewport().get_texture().get_image().save_png(prefix + "_cliff.png")
+	# A river: the steepest drop along any river cell (a waterfall if any).
+	var fall := Vector2(-1, -1)
+	var drop := 0.3
+	for k in s * s:
+		if gen.water_kind[k] != 3 or k + s >= s * s: continue
+		var dd := absf(gen.water[k] - gen.water[k + s]) if gen.water_kind[k + s] == 3 else 0.0
+		if dd > drop:
+			drop = dd
+			fall = Vector2(k % s, k / s)
+	if fall.x < 0:
+		for k in s * s:
+			if gen.water_kind[k] == 3:
+				fall = Vector2(k % s, k / s)
+				break
+	if fall.x >= 0:
+		player.global_position = Vector3(fall.x + 3, gen.height_at(fall.x + 3, fall.y + 4) + 0.2, fall.y + 4)
+		camera.global_position = player.global_position + CAM_OFFSET
+		for f in 30: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(prefix + "_river.png")
 	player.process_mode = Node.PROCESS_MODE_DISABLED
 	set_process(false)
-	camera.global_position = Vector3(s * 0.5, 230, s * 0.5 + 200)
+	camera.global_position = Vector3(s * 0.5, 300, s * 0.5 + 260)
 	camera.look_at(Vector3(s * 0.5, 0, s * 0.5))
 	camera.far = 1000
 	for f in 20: await get_tree().process_frame

@@ -47,3 +47,43 @@ static func chunk_arrays(gen: IslandGen, ci: int, cj: int) -> Array:
 	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = idx
 	return arrays
+
+## Inland water (lakes, rivers, falls) for one chunk; empty if none. Vertices
+## next to the water dip just under the bank so the edge meets the ground.
+static func water_arrays(gen: IslandGen, ci: int, cj: int) -> Array:
+	var s := IslandGen.FS
+	var step := 1.0 / IslandGen.FINE
+	var n := CHUNK * IslandGen.FINE
+	var i0 := ci * n
+	var j0 := cj * n
+	var i1 := mini(i0 + n, s - 1)
+	var j1 := mini(j0 + n, s - 1)
+	var fw := gen.fine_water
+	var fh := gen.fine_heights
+	var verts := PackedVector3Array()
+	var idx := PackedInt32Array()
+	var map := {}
+	for j in range(j0, j1):
+		for i in range(i0, i1):
+			var k := j * s + i
+			var corners := [k, k + 1, k + s, k + s + 1]
+			var wet := false
+			for c in corners:
+				if fw[c] > IslandGen.NO_WATER + 1.0 and fw[c] > fh[c] - 0.05:
+					wet = true
+			if not wet: continue
+			var ids := []
+			for c in corners:
+				if not map.has(c):
+					map[c] = verts.size()
+					var y: float = fw[c] if fw[c] > IslandGen.NO_WATER + 1.0 else fh[c] - 0.1
+					verts.append(Vector3((c % s) * step, y, (c / s) * step))
+				ids.append(map[c])
+			idx.append_array([ids[0], ids[1], ids[3], ids[0], ids[3], ids[2]])
+	if idx.is_empty():
+		return []
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_INDEX] = idx
+	return arrays
