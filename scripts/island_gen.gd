@@ -35,7 +35,8 @@ var grads := PackedFloat32Array()
 var heights := PackedFloat32Array()   # ground y in metres after carving
 var carve := PackedFloat32Array()     # metres removed by lakes and rivers
 var water := PackedFloat32Array()     # water surface y, or NO_WATER
-var water_kind := PackedByteArray()   # 0 none, 1 sea, 2 lake, 3 river
+var water_kind := PackedByteArray()   # 0 none, 1 sea, 2 lake, 3 river, 4 lava
+var tide := 0.0                       # sea level now (main moves it)
 var colors := PackedColorArray()
 var ground_id := PackedByteArray()    # painted ground art layer (assets/ground)
 var strip_id := PackedByteArray()     # cliff strip row (assets/cliff_strips.png)
@@ -45,6 +46,7 @@ var moist := PackedFloat32Array()
 var fine_heights := PackedFloat32Array()
 var fine_colors := PackedColorArray()
 var fine_water := PackedFloat32Array()  # inland water surface or NO_WATER
+var fine_lava := PackedByteArray()      # 1 where that surface is lava
 var spawn := Vector2.ZERO
 var lake_count := 0
 var river_count := 0
@@ -81,6 +83,7 @@ func generate(new_seed: int, new_type := "") -> void:
 		"barrier": _barrier_islands()
 	_terrace()
 	_lakes()
+	_lava()
 	_rivers()
 	for k in n:
 		if water_kind[k] == 0 and heights[k] < 0.0:
@@ -374,6 +377,36 @@ func _lakes() -> void:
 			water_kind[ck] = 2
 	lake_count = seeds.size()
 
+# --- Lava -----------------------------------------------------------------
+
+## Volcanoes hold a pool of lava in the summit, a little below the rim.
+func _lava() -> void:
+	if not type in ["volcanic", "hotspot", "arc"]: return
+	var wob := _noise(13, 1.0 / 6.0, 2)
+	var half := SIZE * 0.5
+	for c in centers.size():
+		if bumps[c] < 0.7: continue
+		var centre := centers[c] + Vector2(half, half)
+		var peak := Vector2i(centre)
+		var reach := int(radii[c] * 0.35)
+		for j in range(peak.y - reach, peak.y + reach + 1):
+			for i in range(peak.x - reach, peak.x + reach + 1):
+				if i < 0 or j < 0 or i >= SIZE or j >= SIZE: continue
+				if heights[j * SIZE + i] > heights[peak.y * SIZE + peak.x]: peak = Vector2i(i, j)
+		var top := heights[peak.y * SIZE + peak.x]
+		if top < LEVEL_H * 2.0: continue
+		var r := clampf(radii[c] * 0.12, 4.0, 9.0)
+		var surface := top - 0.9
+		for j in range(peak.y - int(r * 1.5), peak.y + int(r * 1.5) + 1):
+			for i in range(peak.x - int(r * 1.5), peak.x + int(r * 1.5) + 1):
+				if i < 0 or j < 0 or i >= SIZE or j >= SIZE: continue
+				var m := 1.0 - Vector2(i, j).distance_to(Vector2(peak)) / (r * (1.0 + 0.35 * wob.get_noise_2d(i, j)))
+				if m <= 0.0: continue
+				var k := j * SIZE + i
+				_lower(k, surface - 0.3 - 0.8 * m)
+				water[k] = surface
+				water_kind[k] = 4
+
 # --- Rivers ---------------------------------------------------------------
 
 ## Rivers run downhill from the high ground to a lake or the sea, cutting a
@@ -577,6 +610,7 @@ func _fine() -> void:
 	fine_heights.resize(FS * FS)
 	fine_colors.resize(FS * FS)
 	fine_water.resize(FS * FS)
+	fine_lava.resize(FS * FS)
 	var inv := 1.0 / FINE
 	for fj in FS:
 		var y := fj * inv
@@ -607,6 +641,7 @@ func _fine() -> void:
 			if water_kind[k2] >= 2: wy += water[k2] * w2; ww += w2
 			if water_kind[k3] >= 2: wy += water[k3] * w3; ww += w3
 			fine_water[fk] = wy / ww if ww > 0.0 else NO_WATER
+			fine_lava[fk] = 1 if water_kind[k] == 4 or water_kind[k1] == 4 or water_kind[k2] == 4 or water_kind[k3] == 4 else 0
 
 func _pick_spawn() -> void:
 	var best := INF
@@ -648,7 +683,9 @@ func height_at(x: float, z: float) -> float:
 func water_depth(x: float, z: float) -> float:
 	if x < 0 or z < 0 or x > SIZE - 1 or z > SIZE - 1: return 99.0
 	var k := clampi(int(round(z)), 0, SIZE - 1) * SIZE + clampi(int(round(x)), 0, SIZE - 1)
-	return maxf(0.0, water[k] - heights[k]) if water_kind[k] != 0 else 0.0
+	if water_kind[k] == 0: return 0.0
+	if water_kind[k] == 4: return 99.0   # lava
+	return maxf(0.0, water[k] + (tide if water_kind[k] == 1 else 0.0) - heights[k])
 
 ## Ground kind for props: "" none.
 func ground_at(k: int) -> String:

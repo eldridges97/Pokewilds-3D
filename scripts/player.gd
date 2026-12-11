@@ -45,6 +45,9 @@ func _physics_process(delta: float) -> void:
 	dir = dir.limit_length(1.0)
 	var running := Input.is_physical_key_pressed(KEY_SHIFT) or stick.length() > 0.9
 	var speed := RUN if running else SPEED
+	# Wading slows you down.
+	if gen != null and gen.water_depth(global_position.x, global_position.z) > 0.15:
+		speed *= 0.55
 	velocity.x = dir.x * speed
 	velocity.z = dir.y * speed
 	if not is_on_floor():

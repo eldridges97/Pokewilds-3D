@@ -50,7 +50,7 @@ static func chunk_arrays(gen: IslandGen, ci: int, cj: int) -> Array:
 
 ## Inland water (lakes, rivers, falls) for one chunk; empty if none. Vertices
 ## next to the water dip just under the bank so the edge meets the ground.
-static func water_arrays(gen: IslandGen, ci: int, cj: int) -> Array:
+static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Array:
 	var s := IslandGen.FS
 	var step := 1.0 / IslandGen.FINE
 	var n := CHUNK * IslandGen.FINE
@@ -67,6 +67,7 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int) -> Array:
 		for i in range(i0, i1):
 			var k := j * s + i
 			var corners := [k, k + 1, k + s, k + s + 1]
+			if (gen.fine_lava[k] == 1) != lava: continue
 			var wet := false
 			for c in corners:
 				if fw[c] > IslandGen.NO_WATER + 1.0 and fw[c] > fh[c] - 0.05:

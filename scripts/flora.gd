@@ -50,10 +50,28 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 	blossom.seed = seed_value + 91
 	blossom.frequency = 1.0 / 30.0
 	var h := gen.heights
+	var reef := FastNoiseLite.new()
+	reef.seed = seed_value + 55
+	reef.frequency = 1.0 / 14.0
+	var flats := {}
 	for j in range(2, s - 2):
 		for i in range(2, s - 2):
 			var k := j * s + i
-			if gen.water_kind[k] != 0: continue
+			var wk: int = gen.water_kind[k]
+			if wk == 1:
+				# Reefs: coral in warm shallows, kelp and weed in cold.
+				var depth := -h[k]
+				if depth > 0.4 and depth < 3.5 and reef.get_noise_2d(i, j) > 0.15 and rng.randf() < 0.12:
+					var warm := gen.temp[k] > 0.45
+					var plant := "coral%d" % rng.randi_range(1, 15) if warm and rng.randf() < 0.8 else "seaweed%d" % ([1, 2, 5, 6] if warm else [1, 2, 3, 4])[rng.randi() % 4]
+					_add(spots, plant, Vector3(i + rng.randf_range(-0.4, 0.4), h[k], j + rng.randf_range(-0.4, 0.4)))
+				continue
+			if wk == 2:
+				# Lily pads float on lakes, now and then a lotus.
+				if gen.water[k] - h[k] > 0.4 and rng.randf() < 0.05:
+					_add(flats, "lotus_flower1" if rng.randf() < 0.1 else "lily_flower1", Vector3(i + rng.randf_range(-0.3, 0.3), gen.water[k] + 0.03, j + rng.randf_range(-0.3, 0.3)))
+				continue
+			if wk != 0: continue
 			# Not on cliff faces.
 			if absf(h[k + 1] - h[k - 1]) > 0.5 or absf(h[k + s] - h[k - s]) > 0.5: continue
 			var g: int = gen.ground_id[k]
@@ -83,6 +101,8 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 	var count := 0
 	for name in spots:
 		count += _batch(parent, name, spots[name], rng)
+	for name in flats:
+		count += _batch(parent, name, flats[name], rng, true)
 	# Trunks and rocks block the player.
 	var body := StaticBody3D.new()
 	for p in solid:
@@ -106,13 +126,16 @@ static func _add(spots: Dictionary, name: String, p: Vector3) -> void:
 	if not spots.has(name): spots[name] = []
 	spots[name].append(p)
 
-static func _batch(parent: Node3D, name: String, list: Array, rng: RandomNumberGenerator) -> int:
+static func _batch(parent: Node3D, name: String, list: Array, rng: RandomNumberGenerator, flat := false) -> int:
 	var tex: Texture2D = load("res://assets/flora/%s.png" % name)
 	if tex == null: return 0
 	var size := Vector2(tex.get_width(), tex.get_height()) * PX
 	var quad := QuadMesh.new()
 	quad.size = size
-	quad.center_offset = Vector3(0, size.y * 0.5, 0)
+	if flat:
+		quad.orientation = PlaneMesh.FACE_Y
+	else:
+		quad.center_offset = Vector3(0, size.y * 0.5, 0)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = quad
@@ -123,11 +146,12 @@ static func _batch(parent: Node3D, name: String, list: Array, rng: RandomNumberG
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/sprite.gdshader")
+	m.shader = load("res://shaders/sprite_flat.gdshader" if flat else "res://shaders/sprite.gdshader")
 	m.set_shader_parameter("tex", tex)
-	m.set_shader_parameter("sway", 0.06 if name == "tall_tuft" or name.begins_with("reed") else 0.0)
+	if not flat:
+		m.set_shader_parameter("sway", 0.06 if name == "tall_tuft" or name.begins_with("reed") or name.begins_with("seaweed") else 0.0)
 	mmi.material_override = m
-	if size.y < 1.0:
+	if size.y < 1.0 or flat:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mmi)
 	return list.size()

@@ -1,35 +1,48 @@
 shader_type spatial;
 render_mode cull_disabled, unshaded, blend_mix, depth_draw_never;
-// Lakes and rivers. Steep parts are falls: white water streaming down.
-// Foam rings the banks where the water is shallow.
+// Lakes and rivers in the painted build's river colours: clear teal-blue,
+// deeper in the middle, a caustic net near the banks, drifting light
+// dashes; falls stream white down steep faces.
 
 uniform sampler2D ground : filter_linear, repeat_disable;
 uniform float size = 320.0;
 varying vec3 wpos;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
+const vec3 RIVER[6] = vec3[](vec3(0.604,0.847,0.839), vec3(0.455,0.769,0.816), vec3(0.345,0.659,0.784),
+	vec3(0.275,0.549,0.737), vec3(0.227,0.455,0.667), vec3(0.180,0.369,0.588));
+const float BAYER[16] = float[](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
 void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 
 void fragment() {
-	vec2 px = floor(wpos.xz * 8.0) / 8.0;
-	float g = texture(ground, (px + 0.5) / size).r;
+	vec2 px = floor(wpos.xz * 16.0);
+	float g = texture(ground, (px / 16.0 + 0.5) / size).r;
 	float depth = wpos.y - g;
+	float bay = BAYER[int(mod(px.y, 4.0)) * 4 + int(mod(px.x, 4.0))] / 16.0;
+	float d = clamp(depth / 2.5 + (vnoise(px / 30.0) - 0.5) * 0.3, 0.0, 1.0);
+	vec3 col = RIVER[clamp(int(floor(d * 5.0 + 0.3 + (bay - 0.5) * 0.5)), 0, 5)];
+	float k = 1.0 - smoothstep(0.0, 1.2, depth);
+	if (k > 0.05) {
+		vec2 q = px / 9.0 + vec2(TIME * 0.4, TIME * 0.2);
+		float c = abs(sin(q.x + sin(q.y * 1.3) * 1.7) + sin(q.y * 0.9 + sin(q.x * 1.1) * 1.9));
+		if (c < 0.18 * k + 0.03) col = mix(col, vec3(0.94, 1.0, 0.97), 0.35);
+	}
+	// Drifting light dashes.
+	float row = floor(px.y / 5.0);
+	float dash = floor((px.x + TIME * 6.0) / 22.0);
+	if (mod(px.y, 5.0) == 0.0 && hash(vec2(dash, row)) < 0.45 && fract((px.x + TIME * 6.0) / 22.0) < 0.2) col = mix(col, vec3(0.95, 1.0, 0.98), 0.35);
+	float a = mix(0.7, 0.92, d);
 	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
 	float steep = 1.0 - smoothstep(0.55, 0.85, abs(fn.y));
-	vec3 col = mix(vec3(0.30, 0.66, 0.86), vec3(0.15, 0.38, 0.68), smoothstep(0.2, 2.0, depth));
-	float a = mix(0.7, 0.92, smoothstep(0.2, 2.0, depth));
-	float tick = floor(TIME * 3.0);
-	float glint = step(0.985, hash(px * 8.0 + vec2(tick * 5.0, tick * 9.0)));
-	col = mix(col, vec3(1.0), glint * 0.35);
-	// Falls: streaks running down the face.
-	float column = hash(vec2(floor(wpos.x * 8.0 + wpos.z * 8.0), 1.0));
+	float column = hash(vec2(floor(wpos.x * 16.0 + wpos.z * 16.0), 1.0));
 	float streak = step(0.55, fract(wpos.y * 1.5 + TIME * 2.2 + column));
-	vec3 fall = mix(vec3(0.70, 0.88, 0.95), vec3(1.0), streak);
-	col = mix(col, fall, steep);
+	col = mix(col, mix(vec3(0.70, 0.88, 0.95), vec3(1.0), streak), steep);
 	a = mix(a, 0.95, steep);
-	// Foam where it meets the bank.
-	float foam = step(depth, 0.06 + 0.03 * sin(TIME * 2.0 + px.x + px.y));
-	col = mix(col, vec3(1.0), foam * 0.5);
+	if (depth < 0.05) col = mix(col, vec3(0.85, 0.97, 0.95), 0.5);
 	ALBEDO = col;
 	ALPHA = a;
 }

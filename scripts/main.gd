@@ -15,6 +15,9 @@ var stick: TouchStick
 var task_id := -1
 var built_chunks: Array = []
 var built_water: Array = []
+var built_lava: Array = []
+var sea_plane: MeshInstance3D
+var tide_time := 0.0
 var sea_mat: ShaderMaterial
 var gen_ms := 0
 var seed_value := 0
@@ -46,6 +49,8 @@ func _ready() -> void:
 	camera.fov = CAM_FOV
 	add_child(camera)
 	var water := MeshInstance3D.new()
+	sea_plane = water
+	if OS.get_environment("PW3D_NOSEA") != "": water.visible = false
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(2000, 2000)
 	water.mesh = plane
@@ -140,6 +145,7 @@ func _start(t: String) -> void:
 	gen = IslandGen.new()
 	built_chunks.clear()
 	built_water.clear()
+	built_lava.clear()
 	var g := gen
 	var s := seed_value
 	task_id = WorkerThreadPool.add_task(func():
@@ -149,6 +155,7 @@ func _start(t: String) -> void:
 			for ci in n:
 				built_chunks.append(TerrainBuilder.chunk_arrays(g, ci, cj))
 				built_water.append(TerrainBuilder.water_arrays(g, ci, cj))
+				built_lava.append(TerrainBuilder.water_arrays(g, ci, cj, true))
 		gen_ms = Time.get_ticks_msec() - start)
 
 func _process(delta: float) -> void:
@@ -157,6 +164,12 @@ func _process(delta: float) -> void:
 		task_id = -1
 		_build_world()
 	player.stick = stick.value
+	# Tide: the sea rises and falls 0.5 m over three minutes.
+	tide_time += delta
+	var tide := 0.25 * sin(tide_time * TAU / 180.0)
+	if gen != null: gen.tide = tide
+	sea_plane.position.y = tide
+	sea_mat.set_shader_parameter("tide", tide)
 	if camera != null and player != null:
 		var off := CAM_OFFSET * zoom
 		var target := player.global_position + off
@@ -210,6 +223,21 @@ func _build_world() -> void:
 		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world_root.add_child(wmi)
 	built_water.clear()
+	var lava := ShaderMaterial.new()
+	lava.shader = load("res://shaders/lava.gdshader")
+	lava.set_shader_parameter("ground", ground_tex)
+	lava.set_shader_parameter("size", float(IslandGen.SIZE))
+	for arrays in built_lava:
+		if arrays.is_empty(): continue
+		var lmesh := ArrayMesh.new()
+		lmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var lmi := MeshInstance3D.new()
+		lmi.mesh = lmesh
+		lmi.material_override = lava
+		lmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world_root.add_child(lmi)
+	print("Lava meshes %d" % world_root.get_children().filter(func(n): return n is MeshInstance3D and n.material_override == lava).size())
+	built_lava.clear()
 	player.gen = gen
 	# One height-map collider for the whole island (samples 1 m apart).
 	var body := StaticBody3D.new()
@@ -225,6 +253,9 @@ func _build_world() -> void:
 	var flora := Flora.place(gen, world_root, seed_value)
 	print("Flora %d" % flora)
 	var sp := gen.spawn
+	if OS.get_environment("PW3D_AT") != "":
+		var at := OS.get_environment("PW3D_AT").split(",")
+		sp = Vector2(float(at[0]), float(at[1]))
 	player.global_position = Vector3(sp.x, gen.height_at(sp.x, sp.y) + 0.3, sp.y)
 	player.velocity = Vector3.ZERO
 	camera.global_position = player.global_position + CAM_OFFSET
