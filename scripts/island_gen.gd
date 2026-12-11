@@ -4,7 +4,7 @@ extends RefCounted
 ## sample. No tiles. Island types, shapes and climate follow the old 2D
 ## generator (island_noise_generator.gd); terraces, lakes and rivers are new.
 
-const SIZE := 320          # samples per side, 1 m apart
+const SIZE := 512          # samples per side, 1 m apart
 const LEVEL_H := 2.0       # metres per terrace level
 const CLIFF_W := 0.5       # horizontal width of a cliff face, metres
 const LEVELS := 5.0        # raw height 1.0 = this many levels
@@ -400,13 +400,22 @@ func _lava() -> void:
 		var top := heights[peak.y * SIZE + peak.x]
 		if top < LEVEL_H * 2.0: continue
 		var r := clampf(radii[c] * 0.12, 4.0, 9.0)
-		var surface := top - 0.9
+		# The lava sits below the lowest point of the rim round the pool, so
+		# it lies in a crater instead of standing above the slope.
+		var rim := top
+		for a in 48:
+			var q := Vector2(peak) + Vector2.from_angle(TAU * a / 48.0) * (r * 1.4 + 1.0)
+			rim = minf(rim, heights[clampi(int(q.y), 0, SIZE - 1) * SIZE + clampi(int(q.x), 0, SIZE - 1)])
+		var surface := rim - 0.5
 		for j in range(peak.y - int(r * 1.5), peak.y + int(r * 1.5) + 1):
 			for i in range(peak.x - int(r * 1.5), peak.x + int(r * 1.5) + 1):
 				if i < 0 or j < 0 or i >= SIZE or j >= SIZE: continue
 				var m := 1.0 - Vector2(i, j).distance_to(Vector2(peak)) / (r * (1.0 + 0.35 * wob.get_noise_2d(i, j)))
 				if m <= 0.0: continue
 				var k := j * SIZE + i
+				# Only on the summit itself: past its rim the slope drops
+				# away and the lava hung down the cliffs like a curtain.
+				if heights[k] < surface + 0.1: continue
 				_lower(k, surface - 0.3 - 0.8 * m)
 				water[k] = surface
 				water_kind[k] = 4

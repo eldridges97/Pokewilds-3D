@@ -275,7 +275,7 @@ func _map() -> void:
 			var letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 			main.waypoints.append([letters[main.waypoints.size() % 26], e.position / scale])
 			refresh())
-	_row(b, "%s — island %d, %d. The red ▲ is you, dark dots are caves. Tap to set a marker. Surf past the edge to reach the next island." % [main.region_name(), main.world_x, main.world_y])
+	_row(b, "%sIsland %d, %d. The red ▲ is you, dark dots are caves. Tap to set a marker. Surf past the edge to reach the next island." % ["", main.world_x, main.world_y])
 	for n in main.waypoints.size():
 		var w: Array = main.waypoints[n]
 		_row(b, "Marker %s  (%d, %d)" % [w[0], w[1].x, w[1].y], [["Delete", func(): main.waypoints.remove_at(n); refresh()]])

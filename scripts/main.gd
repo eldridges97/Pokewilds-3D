@@ -238,18 +238,9 @@ static func gen_of(species: String) -> int:
 		if dex <= GEN_ENDS[g]: return g + 1
 	return 9
 
-## Island shape by where it lies: cold to the north, hot to the south.
+## Island shape: from its seed, as in the old build ("" lets the generator roll).
 func island_type(wx: int, wy: int) -> String:
-	if wx == 0 and wy == 0: return home_type
-	var r := RandomNumberGenerator.new()
-	r.seed = island_seed(wx, wy) + 3
-	var north := ["frozen", "fjordland", "frozen", "lakeland", "classic", "karst"]
-	var south := ["desert", "volcanic", "atoll", "hotspot", "caldera", "jungle", "desert"]
-	var mid := ["classic", "jungle", "lakeland", "archipelago", "isles", "twin", "arc", "barrier", "karst", "caldera"]
-	var list: Array = north if wy <= -2 else (south if wy >= 2 else mid)
-	if wy == -1 and r.randf() < 0.4: list = north
-	if wy == 1 and r.randf() < 0.4: list = south
-	return list[r.randi() % list.size()]
+	return home_type if wx == 0 and wy == 0 else ""
 
 func _start(t: String, at = null) -> void:
 	if task_id >= 0: return
@@ -335,7 +326,7 @@ func _process(delta: float) -> void:
 		camera.global_position = camera.global_position.lerp(target, minf(1.0, delta * 8.0))
 		camera.look_at(camera.global_position - off + Vector3(0, 0.6, 0))
 		sun.directional_shadow_max_distance = 45.0 * maxf(1.0, zoom)
-	info.text = ("%d fps   " % Engine.get_frames_per_second() if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s   %s%s" % [region_name(), clock.label(), "   cave" if cave != null else ""]
+	info.text = ("%d fps   " % Engine.get_frames_per_second() if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s island %d, %d   %s%s" % [gen.type.capitalize() if gen else "", world_x, world_y, clock.label(), "   cave" if cave != null else ""]
 	if map_tex != null and minimap.visible:
 		var pp := player.global_position if cave == null else cave_door
 		mini_atlas.region = Rect2(pp.x - 24, pp.z - 24, 48, 48)
@@ -449,9 +440,7 @@ func _build_world() -> void:
 		camera.global_position = player.global_position + CAM_OFFSET * zoom
 	arrive = null
 	player.velocity = Vector3.ZERO
-	if region_name() != shown_region:
-		if shown_region != "": survival.toast("Welcome to %s!" % region_name())
-		shown_region = region_name()
+
 	player.process_mode = Node.PROCESS_MODE_INHERIT
 	status.text = ""
 	print("Island %s seed %d: gen %d ms, build %d ms" % [gen.type, seed_value, gen_ms, Time.get_ticks_msec() - t0])

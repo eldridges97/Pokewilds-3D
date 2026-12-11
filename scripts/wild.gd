@@ -87,10 +87,6 @@ func _spawn(p: Vector3) -> void:
 		var night: bool = main.clock.is_night()
 		pool = pool.filter(func(s): return PokemonData.texture(s) != null and not (night and s in SourceRouteData.DAY_POKEMON) and not (not night and s in SourceRouteData.NIGHT_POKEMON))
 		if pool.is_empty(): continue
-		# Each region favours its own generation's species.
-		var gen_no: int = main.region_gen()
-		var local := pool.filter(func(s): return main.gen_of(s) == gen_no)
-		if local.size() >= 2 and rng.randf() < 0.6: pool = local
 		var species: String = pool[rng.randi() % pool.size()]
 		var level := clampi(3 + int(main.ground_y(x, z) * 1.2) + rng.randi_range(-1, 3), 2, 40)
 		var legend: String = main.features.legend_for(x, z)
