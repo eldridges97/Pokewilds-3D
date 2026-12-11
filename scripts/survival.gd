@@ -32,19 +32,10 @@ func setup(layer: CanvasLayer, m: Node) -> void:
 	bag_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	bag_label.add_theme_constant_override("outline_size", 6)
 	layer.add_child(bag_label)
-	for b in [["Act", -200, act], ["Menu", -390, func(): main.menu.toggle()]]:
-		var btn := Button.new()
-		btn.text = b[0]
-		btn.add_theme_font_size_override("font_size", 30)
-		btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-		btn.position = Vector2(b[1], -110)
-		btn.size = Vector2(170, 90)
-		btn.pressed.connect(b[2])
-		layer.add_child(btn)
 	again = Button.new()
 	again.add_theme_font_size_override("font_size", 24)
-	again.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	again.position = Vector2(-390, -210)
+	again.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	again.position = Vector2(-180, -100)
 	again.size = Vector2(360, 80)
 	again.visible = false
 	layer.add_child(again)

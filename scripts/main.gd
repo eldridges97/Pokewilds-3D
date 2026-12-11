@@ -11,7 +11,7 @@ var camera: Camera3D
 var world_root: Node3D
 var info: Label
 var status: Label
-var stick: TouchStick
+var pad: TouchPad
 var task_id := -1
 var built_chunks: Array = []
 var built_water: Array = []
@@ -23,8 +23,6 @@ var gen_ms := 0
 var seed_value := 0
 var type_index := -1
 var zoom := 1.0
-var touches := {}
-var pinch_from := 0.0
 var sun: DirectionalLight3D
 var env_e: Environment
 var ui_layer: CanvasLayer
@@ -110,7 +108,7 @@ func _ready() -> void:
 	minimap.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	minimap.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	minimap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	minimap.position = Vector2(-196, 214)
+	minimap.position = Vector2(-420, 10)
 	minimap.size = Vector2(180, 180)
 	mini_atlas = AtlasTexture.new()
 	minimap.texture = mini_atlas
@@ -134,9 +132,7 @@ func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	ui_layer = layer
-	stick = TouchStick.new()
-	stick.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(stick)
+
 	info = Label.new()
 	info.position = Vector2(12, 8)
 	info.add_theme_font_size_override("font_size", 22)
@@ -153,21 +149,18 @@ func _build_ui() -> void:
 	btn.text = "New island"
 	btn.add_theme_font_size_override("font_size", 26)
 	btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	btn.position = Vector2(-200, 10)
+	btn.position = Vector2(-620, 10)
 	btn.size = Vector2(185, 56)
 	btn.pressed.connect(func(): seed_value += 1; _start(""))
 	layer.add_child(btn)
-	# Zoom: pinch with two fingers, the mouse wheel, or these buttons.
-	for z in [["+", 0.8, 76], ["-", 1.25, 144]]:
-		var zb := Button.new()
-		zb.text = z[0]
-		zb.add_theme_font_size_override("font_size", 34)
-		zb.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-		zb.position = Vector2(-80, z[2])
-		zb.size = Vector2(64, 60)
-		var f: float = z[1]
-		zb.pressed.connect(func(): _set_zoom(zoom * f))
-		layer.add_child(zb)
+	# The old build's gamepad, above the menu (layer 4) so B and Start work there.
+	var pad_layer := CanvasLayer.new()
+	pad_layer.layer = 6
+	add_child(pad_layer)
+	pad = TouchPad.new()
+	pad.main = self
+	pad.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pad_layer.add_child(pad)
 
 const ZOOM_MIN := 0.45
 const ZOOM_MAX := 2.8
@@ -179,21 +172,6 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP: _set_zoom(zoom * 0.9)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: _set_zoom(zoom * 1.1)
-	elif event is InputEventScreenTouch:
-		if event.pressed: touches[event.index] = event.position
-		else: touches.erase(event.index)
-		if touches.size() == 2:
-			var p: Array = touches.values()
-			pinch_from = (p[0] as Vector2).distance_to(p[1])
-			stick.release()
-	elif event is InputEventScreenDrag and touches.has(event.index):
-		touches[event.index] = event.position
-		if touches.size() == 2:
-			var p: Array = touches.values()
-			var d := (p[0] as Vector2).distance_to(p[1])
-			if pinch_from > 10.0 and d > 10.0:
-				_set_zoom(zoom * pinch_from / d)
-			pinch_from = d
 	elif event is InputEventMagnifyGesture:
 		_set_zoom(zoom / event.factor)
 
@@ -225,7 +203,8 @@ func _process(delta: float) -> void:
 		WorkerThreadPool.wait_for_task_completion(task_id)
 		task_id = -1
 		_build_world()
-	player.stick = stick.value
+	player.stick = pad.value
+	player.pad_run = pad.run
 	_cave_check(delta)
 	# Tide: the sea rises and falls 0.5 m over three minutes.
 	tide_time += delta
@@ -454,6 +433,26 @@ func _shot_run() -> void:
 	for f in 40: await get_tree().process_frame
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
 	if OS.get_environment("PW3D_TEST") != "":
+		# Pad: hold the stick right with one finger, tap A and RB with others.
+		var from := player.global_position
+		var z0 := zoom
+		var tch := func(i: int, at: Vector2, down: bool):
+			var ev := InputEventScreenTouch.new()
+			ev.index = i; ev.position = at; ev.pressed = down
+			Input.parse_input_event(ev)
+		var sr := pad.rect_of("LeftStick")
+		tch.call(0, sr.get_center() + Vector2(sr.size.x * 0.45, 0), true)
+		for f in 20: await get_tree().process_frame
+		tch.call(1, pad.rect_of("A").get_center(), true)
+		for f in 5: await get_tree().process_frame
+		tch.call(1, pad.rect_of("A").get_center(), false)
+		tch.call(2, pad.rect_of("R1").get_center(), true)
+		for f in 5: await get_tree().process_frame
+		tch.call(2, pad.rect_of("R1").get_center(), false)
+		for f in 20: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(prefix + "_pad.png")
+		tch.call(0, sr.get_center(), false)
+		print("TEST pad moved x ", snappedf(player.global_position.x - from.x, 0.1), " zoom ", z0, "->", zoom, " stick ", pad.value)
 		# Gather: stand by the nearest few objects and act on them.
 		var got := 0
 		for n in 12:

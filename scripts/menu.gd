@@ -49,7 +49,7 @@ func setup(m: Node) -> void:
 	close.text = "Close"
 	close.add_theme_font_size_override("font_size", 26)
 	close.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	close.position = Vector2(-170, 12)
+	close.position = Vector2(-380, 12)
 	close.size = Vector2(150, 54)
 	close.pressed.connect(toggle)
 	root.add_child(close)
