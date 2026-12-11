@@ -55,13 +55,24 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	# Keep out of deep water: undo the move, then try each axis alone so the
 	# player slides along the shore.
+	# (Each try sits on the ground at its own spot; keeping the moved height
+	# while stepping back sideways put the player inside a cliff, and they
+	# fell through the island.)
 	if gen != null and gen.water_depth(global_position.x, global_position.z) > WADE_MAX:
 		var after := global_position
-		global_position = Vector3(after.x, after.y, before.z)
-		if gen.water_depth(global_position.x, global_position.z) > WADE_MAX:
-			global_position = Vector3(before.x, after.y, after.z)
-			if gen.water_depth(global_position.x, global_position.z) > WADE_MAX:
-				global_position = before
+		var tries := [Vector2(after.x, before.z), Vector2(before.x, after.z), Vector2(before.x, before.z)]
+		for t in tries:
+			if gen.water_depth(t.x, t.y) <= WADE_MAX or t == tries[2]:
+				var y := before.y if t == tries[2] else maxf(before.y, gen.height_at(t.x, t.y))
+				global_position = Vector3(t.x, y, t.y)
+				velocity = Vector3.ZERO
+				break
+	# Safety net: never below the ground (rejoin the surface right here).
+	if gen != null:
+		var ground := gen.height_min(global_position.x, global_position.z)
+		if global_position.y < ground - 0.5:
+			global_position.y = gen.height_at(global_position.x, global_position.z) + 0.1
+			velocity = Vector3.ZERO
 	var moving := dir.length() > 0.1
 	if moving:
 		if absf(dir.x) > absf(dir.y): facing = 2 if dir.x < 0 else 3

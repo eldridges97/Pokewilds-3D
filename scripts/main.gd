@@ -19,6 +19,10 @@ var sea_mat: ShaderMaterial
 var gen_ms := 0
 var seed_value := 0
 var type_index := -1
+var zoom := 1.0
+var touches := {}
+var pinch_from := 0.0
+var sun: DirectionalLight3D
 
 func _ready() -> void:
 	var env := WorldEnvironment.new()
@@ -31,7 +35,7 @@ func _ready() -> void:
 	e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.environment = e
 	add_child(env)
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-58, -30, 0)
 	sun.light_energy = 0.9
 	sun.shadow_enabled = true
@@ -87,6 +91,45 @@ func _build_ui() -> void:
 	btn.size = Vector2(185, 56)
 	btn.pressed.connect(func(): seed_value += 1; _start(""))
 	layer.add_child(btn)
+	# Zoom: pinch with two fingers, the mouse wheel, or these buttons.
+	for z in [["+", 0.8, 76], ["-", 1.25, 144]]:
+		var zb := Button.new()
+		zb.text = z[0]
+		zb.add_theme_font_size_override("font_size", 34)
+		zb.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		zb.position = Vector2(-80, z[2])
+		zb.size = Vector2(64, 60)
+		var f: float = z[1]
+		zb.pressed.connect(func(): _set_zoom(zoom * f))
+		layer.add_child(zb)
+
+const ZOOM_MIN := 0.45
+const ZOOM_MAX := 2.8
+
+func _set_zoom(z: float) -> void:
+	zoom = clampf(z, ZOOM_MIN, ZOOM_MAX)
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP: _set_zoom(zoom * 0.9)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: _set_zoom(zoom * 1.1)
+	elif event is InputEventScreenTouch:
+		if event.pressed: touches[event.index] = event.position
+		else: touches.erase(event.index)
+		if touches.size() == 2:
+			var p: Array = touches.values()
+			pinch_from = (p[0] as Vector2).distance_to(p[1])
+			stick.release()
+	elif event is InputEventScreenDrag and touches.has(event.index):
+		touches[event.index] = event.position
+		if touches.size() == 2:
+			var p: Array = touches.values()
+			var d := (p[0] as Vector2).distance_to(p[1])
+			if pinch_from > 10.0 and d > 10.0:
+				_set_zoom(zoom * pinch_from / d)
+			pinch_from = d
+	elif event is InputEventMagnifyGesture:
+		_set_zoom(zoom / event.factor)
 
 func _start(t: String) -> void:
 	if task_id >= 0: return
@@ -115,9 +158,11 @@ func _process(delta: float) -> void:
 		_build_world()
 	player.stick = stick.value
 	if camera != null and player != null:
-		var target := player.global_position + CAM_OFFSET
+		var off := CAM_OFFSET * zoom
+		var target := player.global_position + off
 		camera.global_position = camera.global_position.lerp(target, minf(1.0, delta * 8.0))
-		camera.look_at(camera.global_position - CAM_OFFSET + Vector3(0, 0.6, 0))
+		camera.look_at(camera.global_position - off + Vector3(0, 0.6, 0))
+		sun.directional_shadow_max_distance = 45.0 * maxf(1.0, zoom)
 	info.text = "%d fps   %s island, seed %d   %d lakes %d rivers   gen %d ms   draws %d" % [
 		Engine.get_frames_per_second(), gen.type if gen else "", seed_value,
 		gen.lake_count if gen else 0, gen.river_count if gen else 0, gen_ms,

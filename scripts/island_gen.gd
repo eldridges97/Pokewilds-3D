@@ -555,6 +555,14 @@ func _pick_spawn() -> void:
 				best = d
 				spawn = Vector2(i, j)
 
+## Lowest of the four ground samples round a point: anything below this is
+## under the island.
+func height_min(x: float, z: float) -> float:
+	var i := clampi(int(x), 0, SIZE - 2)
+	var j := clampi(int(z), 0, SIZE - 2)
+	var k := j * SIZE + i
+	return minf(minf(heights[k], heights[k + 1]), minf(heights[k + SIZE], heights[k + SIZE + 1]))
+
 func height_at(x: float, z: float) -> float:
 	var i := clampi(int(round(x)), 0, SIZE - 1)
 	var j := clampi(int(round(z)), 0, SIZE - 1)

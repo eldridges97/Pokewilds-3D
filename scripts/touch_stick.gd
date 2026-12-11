@@ -12,6 +12,11 @@ var finger := -1
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
+func release() -> void:
+	finger = -1
+	value = Vector2.ZERO
+	queue_redraw()
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed and finger < 0 and event.position.x < get_viewport_rect().size.x * 0.66 and event.position.y > 80:
