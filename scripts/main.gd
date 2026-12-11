@@ -174,6 +174,16 @@ func _build_world() -> void:
 	add_child(world_root)
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/terrain.gdshader")
+	mat.set_shader_parameter("ground_tex", _ground_layers())
+	mat.set_shader_parameter("strips", load("res://assets/cliff_strips.png"))
+	mat.set_shader_parameter("size", float(IslandGen.SIZE))
+	var kinds := PackedByteArray()
+	kinds.resize(IslandGen.SIZE * IslandGen.SIZE * 2)
+	for k in IslandGen.SIZE * IslandGen.SIZE:
+		kinds[k * 2] = gen.ground_id[k]
+		kinds[k * 2 + 1] = gen.strip_id[k]
+	mat.set_shader_parameter("kind_map", ImageTexture.create_from_image(
+		Image.create_from_data(IslandGen.SIZE, IslandGen.SIZE, false, Image.FORMAT_RG8, kinds)))
 	for arrays in built_chunks:
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -222,6 +232,32 @@ func _build_world() -> void:
 	print("Island %s seed %d: gen %d ms, build %d ms" % [gen.type, seed_value, gen_ms, Time.get_ticks_msec() - t0])
 	if OS.get_environment("PW3D_SHOT") != "":
 		_shot_run()
+
+var _layers: Texture2DArray
+
+## The painted ground art, one 256 px layer each (128 px squares tiled 2x2).
+func _ground_layers() -> Texture2DArray:
+	if _layers != null: return _layers
+	var images: Array[Image] = []
+	var files := Array(DirAccess.get_files_at("res://assets/ground")).filter(func(f): return f.ends_with(".png") or f.ends_with(".png.import"))
+	var names := {}
+	for f in files: names[f.trim_suffix(".import")] = true
+	var sorted := names.keys()
+	sorted.sort()
+	for f in sorted:
+		var img: Image = (load("res://assets/ground/" + f) as Texture2D).get_image()
+		if img.is_compressed(): img.decompress()
+		img.convert(Image.FORMAT_RGBA8)
+		if img.get_width() < 256:
+			var big := Image.create(256, 256, false, Image.FORMAT_RGBA8)
+			for oy in range(0, 256, img.get_height()):
+				for ox in range(0, 256, img.get_width()):
+					big.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(ox, oy))
+			img = big
+		images.append(img)
+	_layers = Texture2DArray.new()
+	_layers.create_from_images(images)
+	return _layers
 
 func _place_trees() -> void:
 	var rng := RandomNumberGenerator.new()

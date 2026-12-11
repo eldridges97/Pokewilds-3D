@@ -37,6 +37,8 @@ var carve := PackedFloat32Array()     # metres removed by lakes and rivers
 var water := PackedFloat32Array()     # water surface y, or NO_WATER
 var water_kind := PackedByteArray()   # 0 none, 1 sea, 2 lake, 3 river
 var colors := PackedColorArray()
+var ground_id := PackedByteArray()    # painted ground art layer (assets/ground)
+var strip_id := PackedByteArray()     # cliff strip row (assets/cliff_strips.png)
 var temp := PackedFloat32Array()
 var moist := PackedFloat32Array()
 # Render grid, FINE samples per metre.
@@ -85,6 +87,7 @@ func generate(new_seed: int, new_type := "") -> void:
 			water[k] = 0.0
 			water_kind[k] = 1
 	_paint()
+	_ground()
 	_fine()
 	_pick_spawn()
 
@@ -491,6 +494,77 @@ func _paint() -> void:
 		if carve[k] > 0.05:
 			col = col.lerp(BED, 0.5)
 		colors[k] = col
+
+# --- Painted ground art -----------------------------------------------------
+
+## Layers in assets/ground (file number = id).
+enum G { MEADOW, SAND, FLOOR, SAVANNA, TALL, DIRT, DESERT, BADLANDS, VOLCANO,
+	ASH, SNOW, ICE, SWAMP_MUD, SWAMP_GRASS, ALPINE, TAIGA, HAUNTED, MUDFLAT, PATH, SALT }
+## Cliff strip rows: 0 forest, 1 sandstone, 2 swamp, 3 ice, 4 sea cliff,
+## 5 badlands, 6 basalt, 7 mountain stone (the painted build's Gemini strips).
+
+## Which painted ground each metre gets, and which rock its cliff faces
+## show, from the same climate as the colours (the painter's kinds).
+func _ground() -> void:
+	ground_id.resize(SIZE * SIZE)
+	strip_id.resize(SIZE * SIZE)
+	var patch := _noise(11, 1.0 / 9.0, 2)
+	var volcanic := type in ["volcanic", "hotspot", "arc"]
+	for j in SIZE:
+		for i in SIZE:
+			var k := j * SIZE + i
+			var h := levels[k]
+			var t := temp[k] - heights[k] * 0.010
+			var m := moist[k]
+			var n := patch.get_noise_2d(i, j)
+			var g := G.MEADOW
+			if water_kind[k] == 1:
+				g = G.SAND
+			elif water_kind[k] >= 2 or carve[k] > 0.3:
+				g = G.MUDFLAT
+			elif h < 0.3:
+				g = G.SNOW if t < 0.18 else (G.SALT if type == "desert" and n > 0.3 else G.SAND)
+			elif t < 0.14:
+				g = G.ICE if n > 0.55 else G.SNOW
+			elif t < 0.27:
+				g = G.TAIGA
+			elif volcanic and h > LEVELS * 0.75:
+				g = G.VOLCANO if n > -0.2 else G.ASH
+			elif volcanic and h > LEVELS * 0.6:
+				g = G.ASH
+			elif h > LEVELS * 0.72:
+				g = G.FLOOR
+			elif h > LEVELS * 0.6:
+				g = G.ALPINE
+			elif t > 0.6 and m < 0.36:
+				g = G.BADLANDS if h > 1.6 and n > 0.1 else G.DESERT
+			elif t > 0.58 and m < 0.48:
+				g = G.SAVANNA
+			elif m > 0.74 and h < 1.6:
+				g = G.SWAMP_MUD if n > 0.25 else G.SWAMP_GRASS
+			elif m > 0.58:
+				g = G.TALL
+			elif n > 0.62:
+				g = G.DIRT
+			if type == "karst" and h > 2.0: g = G.FLOOR
+			ground_id[k] = g
+			var s := 0
+			match g:
+				G.VOLCANO, G.ASH: s = 6
+				G.SWAMP_MUD, G.SWAMP_GRASS: s = 2
+				G.BADLANDS: s = 5
+				G.DESERT, G.SAND, G.SAVANNA, G.SALT: s = 1
+				G.SNOW, G.ICE: s = 3
+				G.FLOOR, G.ALPINE, G.TAIGA: s = 7
+			if s == 0 and h < 1.6 and _near_sea(i, j): s = 4
+			strip_id[k] = s
+
+func _near_sea(i: int, j: int) -> bool:
+	for d in [Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6), Vector2i(0, -6)]:
+		var q: Vector2i = Vector2i(i, j) + d
+		if q.x >= 0 and q.y >= 0 and q.x < SIZE and q.y < SIZE and water_kind[q.y * SIZE + q.x] == 1:
+			return true
+	return false
 
 # --- Render grid ----------------------------------------------------------
 

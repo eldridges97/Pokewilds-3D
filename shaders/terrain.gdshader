@@ -1,38 +1,62 @@
 shader_type spatial;
 render_mode cull_back;
-// Ground colour from the vertex; steep faces become layered rock. A coarse
-// pixel grid (8 px per metre) gives the ground a pixel-art grain.
+// Painted ground from the 2D build, laid over the 3D island: each metre has
+// a ground layer (kind map R); where layers meet they dither into each
+// other pixel by pixel. Steep faces show the Gemini cliff strip for their
+// rock (kind map G), with the top lip tinted to the ground above.
+
+uniform sampler2DArray ground_tex : source_color, filter_nearest, repeat_enable;
+uniform sampler2D kind_map : filter_nearest, repeat_disable;
+uniform sampler2D strips : source_color, filter_nearest, repeat_enable;
+uniform float size = 320.0;
+uniform float level_h = 2.0;
+uniform float shore_y = 0.35;
 
 varying vec3 wpos;
-varying vec3 wnorm;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	wnorm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+vec2 kind_at(vec2 cell) {
+	return texture(kind_map, (clamp(cell, vec2(0.0), vec2(size - 1.0)) + 0.5) / size).rg * 255.0;
 }
 
 void fragment() {
-	vec3 col = pow(COLOR.rgb, vec3(2.2));
-	vec2 px = floor(wpos.xz * 8.0);
-	float grain = hash(px) * 0.06 - 0.03;
-	// Face normal of this triangle, so a cliff reads as rock right to its edge.
-	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
-	float steep = 1.0 - smoothstep(0.45, 0.65, abs(fn.y));
-	if (steep > 0.0) {
-		// Layered rock: bands every third of a metre, darker towards the foot
-		// of each face (faces are 2 m tall).
-		float band = floor(wpos.y * 3.0 + hash(vec2(floor(wpos.x * 4.0 + wpos.z * 4.0), 3.0)) * 0.5);
-		float shade = 0.78 + 0.22 * fract(band * 0.37);
-		float foot = fract(wpos.y / 2.0 - 0.18);
-		vec3 rock = vec3(0.62, 0.52, 0.42) * shade * (0.72 + 0.28 * foot);
-		rock = pow(rock, vec3(2.2));
-		col = mix(col, rock, steep);
-		grain *= 1.5;
+	// 16 art pixels per metre, as in the 2D build.
+	vec2 px = floor(wpos.xz * 16.0);
+	vec2 p = (px + 0.5) / 16.0;
+	vec2 c0 = floor(p);
+	vec2 f = p - c0;
+	float best = -1.0;
+	float layer = 0.0;
+	vec2 corners[4] = vec2[](vec2(0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(1.0));
+	for (int i = 0; i < 4; i++) {
+		vec2 c = corners[i];
+		float w = (c.x > 0.5 ? f.x : 1.0 - f.x) * (c.y > 0.5 ? f.y : 1.0 - f.y);
+		float score = w * (0.6 + 0.8 * hash(px + c * 17.0));
+		if (score > best) { best = score; layer = kind_at(c0 + c).r; }
 	}
-	// Bright lip along the top of each cliff.
-	ALBEDO = col * (1.0 + grain * 2.5);
+	vec3 ground = texture(ground_tex, vec3(px / 256.0, layer)).rgb;
+	vec3 col = ground;
+	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
+	float steep = smoothstep(0.62, 0.45, abs(fn.y));
+	if (steep > 0.0) {
+		float s = kind_at(floor(wpos.xz + 0.5)).g;
+		float along = abs(fn.x) > abs(fn.z) ? wpos.z : wpos.x;
+		float lf = fract((wpos.y - shore_y) / level_h - 0.02);
+		float v = (1.0 - lf) * 40.0;
+		vec2 suv = vec2(floor(along * 16.0) / 128.0, (s * 40.0 + clamp(floor(v), 0.0, 39.0) + 0.5) / 320.0);
+		vec3 rock = texture(strips, suv).rgb;
+		// The strip's top rows are its grass lip: take the ground's colour.
+		if (v < 8.0) rock = mix(rock, ground * (0.85 + 0.3 * rock.g), 0.65);
+		// East-facing faces a touch darker, as in the painted build.
+		rock *= (fn.x > 0.3 ? 0.88 : 1.0);
+		col = mix(col, rock, steep);
+	}
+	ALBEDO = col;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 }
