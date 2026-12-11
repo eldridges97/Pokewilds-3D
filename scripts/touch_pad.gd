@@ -26,6 +26,8 @@ var held := {}                     # control name -> true
 var tex := {}
 var knob: Texture2D = load("res://assets/touch_ui/stick_knob.svg")
 var k := 4.0                       # design px -> screen px
+var start_down := -1               # msec Start went down (hold it for the test tools)
+const HOLD_MSEC := 600
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -44,11 +46,15 @@ func rect_of(n: String) -> Rect2:
 func _shown(n: String) -> bool:
 	if main == null: return true
 	if main.battle != null and main.battle.active: return false
+	if main.debug != null and main.debug.is_open: return n in ["B", "Start"]
 	if main.menu != null and main.menu.is_open: return n in MENU_ONLY
 	return true
 
 func _process(_d: float) -> void:
 	queue_redraw()
+	if start_down >= 0 and Time.get_ticks_msec() - start_down >= HOLD_MSEC:
+		start_down = -1
+		main.debug.toggle()
 
 func _draw() -> void:
 	for n in LAYOUT:
@@ -89,6 +95,10 @@ func _touch(i: int, p: Vector2, down: bool) -> void:
 		if not owners.values().has(n):
 			held.erase(n)
 			if n == "X": run = false
+			if n == "Start" and start_down >= 0:
+				start_down = -1
+				if main.debug.is_open: main.debug.toggle()
+				else: main.menu.toggle()
 		_sum()
 		get_viewport().set_input_as_handled()
 		return
@@ -135,10 +145,12 @@ func _tab(t: int) -> void:
 func _press(n: String) -> void:
 	match n:
 		"A": main.survival.act()
-		"B": if main.menu.is_open: main.menu.toggle()
+		"B":
+			if main.debug.is_open: main.debug.toggle()
+			elif main.menu.is_open: main.menu.toggle()
 		"X": run = true
 		"Y": _tab(4)
-		"Start": main.menu.toggle()
+		"Start": start_down = Time.get_ticks_msec()   # tap: menu, hold: test tools
 		"Select": _tab(5)
 		"L1": main._set_zoom(main.zoom * 1.25)
 		"R1": main._set_zoom(main.zoom * 0.8)

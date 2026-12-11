@@ -39,7 +39,7 @@ func _process(delta: float) -> void:
 				mons.erase(m)
 				m.queue_free()
 		repel -= 0.7
-		if mons.size() < MAX and repel <= 0.0: _spawn(p)
+		if mons.size() < MAX and repel <= 0.0 and not main.debug.flags.get("no_wild", false): _spawn(p)
 	for m in mons:
 		m.wait -= delta
 		if m.wait <= 0.0 and not m.step_to(m.target, delta, main.ground_y):

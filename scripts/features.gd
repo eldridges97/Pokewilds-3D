@@ -31,6 +31,7 @@ func _ready() -> void:
 
 ## Old biome name for a spot on the island.
 func biome_at(x: float, z: float) -> String:
+	if main.gen == null: return "FOREST"
 	if main.cave != null: return "RUINS" if z < Cave.ORIGIN.z + Cave.H * 0.4 else "MOUNTAIN"
 	var gen: IslandGen = main.gen
 	var k := clampi(int(z), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(x), 0, IslandGen.SIZE - 1)
@@ -113,7 +114,7 @@ func _night(delta: float, p: Vector3) -> void:
 			stalker = null
 			main.battle.start(rec, null)
 		return
-	if not main.clock.is_night() or main.cave != null: return
+	if not main.clock.is_night() or main.cave != null or main.debug.flags.get("no_ghosts", false): return
 	for s in main.survival.stations:
 		if s[0] == "CAMPFIRE" and s[1].distance_to(p) < 8.0: return
 	stalk_timer -= delta

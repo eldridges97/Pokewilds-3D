@@ -56,6 +56,7 @@ var minimap: TextureRect
 var mini_atlas: AtlasTexture
 var waypoints: Array = []
 var features: Features
+var debug: DebugMenu
 var cave: Cave
 var cave_cool := 0.0
 var cave_door := Vector3.ZERO
@@ -117,6 +118,9 @@ func _ready() -> void:
 	features = Features.new()
 	features.main = self
 	add_child(features)
+	debug = DebugMenu.new()
+	add_child(debug)
+	debug.setup(self)
 	menu = GameMenu.new()
 	add_child(menu)
 	menu.setup(self)
@@ -579,6 +583,28 @@ func _shot_run() -> void:
 		get_viewport().get_texture().get_image().save_png(prefix + "_pad.png")
 		tch.call(0, sr.get_center(), false)
 		print("TEST pad moved x ", snappedf(player.global_position.x - from.x, 0.1), " zoom ", z0, "->", zoom, " stick ", pad.value)
+		# Test tools: hold Start, shoot each tab, try a few buttons.
+		var st := pad.rect_of("Start").get_center()
+		tch.call(3, st, true)
+		await get_tree().create_timer(0.8).timeout
+		tch.call(3, st, false)
+		for f in 5: await get_tree().process_frame
+		print("TEST debug open ", debug.is_open, " menu ", menu.is_open)
+		for t in 4:
+			debug.tabs.current_tab = t
+			for f in 8: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_debug%d.png" % t)
+		debug._to_biome("DESERT"); print("TEST debug ", debug.status.text)
+		debug._set_time(0.9); print("TEST debug night ", clock.is_night())
+		debug._field_team(); print("TEST debug ", debug.status.text)
+		debug._lead_levels(); print("TEST debug ", debug.status.text)
+		debug.toggle()
+		debug._fight("mewtwo", 70); print("TEST debug battle ", battle.active, " ", battle.wild.species)
+		battle._end(false)
+		party.team = [BattleEngine.make_pokemon("charmander", 8)]
+		party.changed()
+		clock.time = 0.3
+		player.global_position = from
 		# Landmarks, bosses, Unown, Safari.
 		print("TEST sites ", gen.sites, " region ", region_name(), " gen ", region_gen())
 		var shoot := func(name: String, at: Vector3):

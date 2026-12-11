@@ -8,6 +8,8 @@ const GRAVITY := 25.0
 
 var stick := Vector2.ZERO        # from the touch pad, -1..1
 var pad_run := false             # the pad's X button
+var speed_mult := 1.0            # debug: fast walk
+var noclip := false              # debug: walk through walls (stays on the ground)
 var facing := 0                  # 0 down 1 up 2 left 3 right
 var anim_time := 0.0
 var sprite: MeshInstance3D
@@ -48,8 +50,15 @@ func _physics_process(delta: float) -> void:
 	if stick.length() > 0.15: dir = stick
 	dir = dir.limit_length(1.0)
 	var running: bool = Input.is_physical_key_pressed(KEY_SHIFT) or pad_run or (Options.get_value("auto_run") and dir.length() > 0.1)
-	var speed := RUN if running else SPEED
+	var speed := (RUN if running else SPEED) * speed_mult
 	if riding: speed *= 1.6
+	if noclip:
+		global_position.x += dir.x * speed * delta
+		global_position.z += dir.y * speed * delta
+		global_position.y = (gen.height_at(global_position.x, global_position.z) if gen != null else 0.0) + 0.1
+		velocity = Vector3.ZERO
+		_animate(dir, running, delta)
+		return
 	# Surf: float on deep water (never on lava or past the map's edge).
 	if gen != null and can_surf:
 		var ahead := global_position + Vector3(dir.x, 0, dir.y) * 0.6
