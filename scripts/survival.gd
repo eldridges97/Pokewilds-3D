@@ -16,8 +16,11 @@ var main: Node
 var bag := {}
 var bag_label: Label
 var placed: Node3D
+var houses: Houses
 var stations: Array = []          # [name, position]
 var harvest_time := {}            # team index -> seconds
+var mode := ""                    # "HEADBUTT" or "DIG": what Act does
+var again: Button                 # repeats the last build where you face
 var rng := RandomNumberGenerator.new()
 
 func setup(layer: CanvasLayer, m: Node) -> void:
@@ -38,11 +41,21 @@ func setup(layer: CanvasLayer, m: Node) -> void:
 		btn.size = Vector2(170, 90)
 		btn.pressed.connect(b[2])
 		layer.add_child(btn)
+	again = Button.new()
+	again.add_theme_font_size_override("font_size", 24)
+	again.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	again.position = Vector2(-390, -210)
+	again.size = Vector2(360, 80)
+	again.visible = false
+	layer.add_child(again)
 	_show()
 
 func reset_world(root: Node3D) -> void:
 	placed = Node3D.new()
 	root.add_child(placed)
+	houses = Houses.new()
+	houses.main = main
+	root.add_child(houses)
 	stations.clear()
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -92,6 +105,12 @@ func act() -> void:
 		if rod != "":
 			_fish(rod, f)
 			return
+	if mode == "HEADBUTT":
+		for o in Flora.objects:
+			if (o[0].contains("tree") or o[0].contains("palm")) and Vector2(o[1].x - f.x, o[1].z - f.z).length() < 1.3:
+				main.features.headbutt(f)
+				return
+	if mode == "DIG" and main.features.dig(f): return
 	var got: String = Flora.take(f, 1.3)
 	if got == "": return
 	main.sfx("cut1")
@@ -132,9 +151,10 @@ func _fish(rod: String, at: Vector3) -> void:
 func recipes() -> Array:
 	var list: Array = []
 	for r in CraftingData.build_recipes():
-		if BUILD_ART.has(r.name): list.append(r)
+		if BUILD_ART.has(r.name) or Houses.handles(r.name): list.append(r)
 	if near_station("CAMPFIRE"): list.append_array(CraftingData.CAMPFIRE_RECIPES)
 	if near_station("KILN"): list.append_array(CraftingData.KILN_RECIPES)
+	if near_station("PEDESTAL"): list.append_array(CraftingData.REGI_RECIPES)
 	return list
 
 func can_craft(r: Dictionary) -> bool:
@@ -147,6 +167,9 @@ func can_craft(r: Dictionary) -> bool:
 	return true
 
 func craft(r: Dictionary) -> void:
+	if r in CraftingData.REGI_RECIPES:
+		main.features.wake_regi(r)
+		return
 	if not can_craft(r):
 		toast("Not enough materials.")
 		return
@@ -156,7 +179,17 @@ func craft(r: Dictionary) -> void:
 			for a in CraftingData.APRICORNS:
 				while left > 0 and take(a): left -= 1
 		else: take(k, r.cost[k])
-	if BUILD_ART.has(r.name) and r in CraftingData.build_recipes():
+	if Houses.handles(r.name) and r in CraftingData.build_recipes():
+		if not houses.place(r.name, _front()):
+			for k in r.cost: give(k, r.cost[k])
+			toast("Something is in the way.")
+			return
+		toast("Built %s." % String(r.get("display_name", r.name)).capitalize())
+		again.text = "Build %s again" % String(r.get("display_name", r.name)).capitalize()
+		for c in again.pressed.get_connections(): again.pressed.disconnect(c.callable)
+		again.pressed.connect(func(): craft(r))
+		again.visible = true
+	elif BUILD_ART.has(r.name) and r in CraftingData.build_recipes():
 		_place(r)
 		toast("Built a %s." % r.name.capitalize())
 	else:

@@ -136,6 +136,9 @@ func _roll() -> void:
 	weather_left = rng.randf_range(120.0, 240.0)
 	var s := season()
 	var r := rng.randf()
+	if not Options.get_value("weather_events"):
+		weather = "clear"
+		return
 	var wet_chance := 0.35 * (1.0 - arid * 0.8)
 	if r < wet_chance:
 		weather = "snow" if cold > 0.6 or (s == 3 and cold > 0.35) else "rain"

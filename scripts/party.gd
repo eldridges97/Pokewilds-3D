@@ -6,6 +6,7 @@ extends Node
 var main: Node
 var team: Array = []
 var boxed: Array = []
+var eggs: Array = []      # [egg record, metres left to walk]
 var follower: MonActor
 var label: Label
 var trail: Array[Vector3] = []

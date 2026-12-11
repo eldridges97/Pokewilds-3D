@@ -86,6 +86,10 @@ func _spawn(p: Vector3) -> void:
 		if pool.is_empty(): continue
 		var species: String = pool[rng.randi() % pool.size()]
 		var level := clampi(3 + int(main.ground_y(x, z) * 1.2) + rng.randi_range(-1, 3), 2, 40)
+		var legend: String = main.features.legend_for(x, z)
+		if legend != "":
+			species = legend
+			level = Features.Rare.level(legend)
 		var m := MonActor.new()
 		root.add_child(m)
 		m.position = Vector3(x, main.ground_y(x, z), z)

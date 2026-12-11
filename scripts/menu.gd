@@ -38,7 +38,7 @@ func setup(m: Node) -> void:
 	tabs.offset_left = 20; tabs.offset_top = 16; tabs.offset_right = -20; tabs.offset_bottom = -16
 	tabs.add_theme_font_size_override("font_size", 26)
 	root.add_child(tabs)
-	for t in ["Team", "Bag", "Craft", "Field", "Pokédex"]:
+	for t in ["Team", "Bag", "Craft", "Field", "Pokédex", "Map", "Options"]:
 		var sc := ScrollContainer.new()
 		sc.name = t
 		var box := VBoxContainer.new()
@@ -102,6 +102,8 @@ func refresh() -> void:
 		2: _craft()
 		3: _field()
 		4: _dex()
+		5: _map()
+		6: _options()
 
 func _team() -> void:
 	var b := _box(0)
@@ -118,6 +120,8 @@ func _team() -> void:
 			if n > 0: btns.append(["Lead", func(): team.push_front(team.pop_at(n)); main.party.changed(); refresh()])
 			btns.append(["Release", func(): if team.size() > 1: team.remove_at(n); main.party.changed(); refresh()])
 		_row(b, text, btns, PokemonData.texture(p.species, "front"))
+	for e in main.party.eggs:
+		_row(b, "Egg — %d steps to go" % int(e[1]), [], load("res://assets/mon/egg.png") if ResourceLoader.exists("res://assets/mon/egg.png") else null)
 	if not main.party.boxed.is_empty():
 		_row(b, "Box: %d Pokémon" % main.party.boxed.size())
 		for n in main.party.boxed.size():
@@ -135,6 +139,9 @@ func _bag() -> void:
 	for item in names:
 		var usable: bool = ITEM_RULES.has(item) or ItemData.is_evolution_item(item) or item in ["RARE CANDY", "REPEL", "MAX REPEL"]
 		var btns := []
+		if Features.FOSSILS.has(item): btns.append(["Revive", func(): main.features.revive(item); refresh()])
+		if item.ends_with(" APRICORN") or item == "MIRACLE SEED":
+			btns.append(["Plant", func(): toggle(); main.features.plant(item, main.survival._front())])
 		if usable: btns.append(["Use", func():
 			if item in ["REPEL", "MAX REPEL"]:
 				main.survival.take(item)
@@ -217,7 +224,69 @@ func _field() -> void:
 			"RIDE": _row(b, "Ride: move faster on land.", [["On" if not main.player.riding else "Off", func(): main.player.riding = not main.player.riding; refresh()]])
 			"FLY": _row(b, "Fly: back to where you arrived.", [["Fly", func(): toggle(); main.blackout()]])
 			"FLASH": _row(b, "Flash: light up the dark.", [["On" if main.clock.flash == 0.0 else "Off", func(): main.clock.flash = 1.0 - main.clock.flash; refresh()]])
+			"HEADBUTT", "DIG":
+				_row(b, "%s: Act %s." % [mv.capitalize(), "shakes trees" if mv == "HEADBUTT" else "digs the ground"],
+					[["On" if main.survival.mode != mv else "Off", func(): main.survival.mode = "" if main.survival.mode == mv else mv; refresh()]])
 			_: _row(b, "%s: gather with Act." % mv.capitalize())
+
+func _map() -> void:
+	var b := _box(5)
+	_clear(b)
+	var holder := Control.new()
+	holder.custom_minimum_size = Vector2(0, 560)
+	holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_child(holder)
+	var t := TextureRect.new()
+	t.texture = main.map_tex
+	t.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.size = Vector2(560, 560)
+	t.mouse_filter = Control.MOUSE_FILTER_STOP
+	holder.add_child(t)
+	var scale := 560.0 / IslandGen.SIZE
+	var mark := func(at: Vector2, c: Color, text: String) -> void:
+		var l := Label.new()
+		l.text = text
+		l.add_theme_font_size_override("font_size", 22)
+		l.add_theme_color_override("font_color", c)
+		l.add_theme_color_override("font_outline_color", Color.BLACK)
+		l.add_theme_constant_override("outline_size", 5)
+		l.position = at * scale - Vector2(7, 15)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		t.add_child(l)
+	var p: Vector3 = main.player.global_position if main.cave == null else main.cave_door
+	mark.call(Vector2(p.x, p.z), Color(1, 0.3, 0.3), "●")
+	for w in main.waypoints: mark.call(w[1], Color(1, 0.95, 0.4), w[0])
+	t.gui_input.connect(func(e):
+		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and Options.get_value("map_waypoint"):
+			var letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+			main.waypoints.append([letters[main.waypoints.size() % 26], e.position / scale])
+			refresh())
+	_row(b, "Tap the map to set a marker. ● is you, dark dots are caves.")
+	for n in main.waypoints.size():
+		var w: Array = main.waypoints[n]
+		_row(b, "Marker %s  (%d, %d)" % [w[0], w[1].x, w[1].y], [["Delete", func(): main.waypoints.remove_at(n); refresh()]])
+
+func _options() -> void:
+	var b := _box(6)
+	_clear(b)
+	var toggle := func(key: String, label: String) -> void:
+		_row(b, label, [["On" if Options.get_value(key) else "Off", func(): Options.set_value(key, not Options.get_value(key)); main.apply_options(); refresh()]])
+	for vol in [["sound", "Sound volume"], ["cries", "Cry volume"]]:
+		var k: String = vol[0]
+		_row(b, "%s: %d%%" % [vol[1], Options.get_value(k)], [["-", func(): Options.set_value(k, maxi(0, int(Options.get_value(k)) - 10)); main.apply_options(); refresh()],
+			["+", func(): Options.set_value(k, mini(100, int(Options.get_value(k)) + 10)); main.apply_options(); refresh()]])
+	toggle.call("minimap", "Minimap")
+	toggle.call("fps_counter", "FPS counter")
+	toggle.call("auto_run", "Always run")
+	toggle.call("map_waypoint", "Map markers")
+	toggle.call("weather_events", "Weather")
+	toggle.call("shiny_sparkles", "Shiny sparkles")
+	var speed: float = Options.get_value("game_speed")
+	_row(b, "Game speed: x%s" % speed, [["Change", func():
+		var i := Options.GAME_SPEEDS.find(speed)
+		Options.set_value("game_speed", Options.GAME_SPEEDS[(i + 1) % Options.GAME_SPEEDS.size()])
+		main.apply_options(); refresh()]])
 
 func _dex() -> void:
 	var b := _box(4)

@@ -46,7 +46,7 @@ func _physics_process(delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_S): dir.y += 1
 	if stick.length() > 0.15: dir = stick
 	dir = dir.limit_length(1.0)
-	var running := Input.is_physical_key_pressed(KEY_SHIFT) or stick.length() > 0.9
+	var running: bool = Input.is_physical_key_pressed(KEY_SHIFT) or stick.length() > 0.9 or (Options.get_value("auto_run") and dir.length() > 0.1)
 	var speed := RUN if running else SPEED
 	if riding: speed *= 1.6
 	# Surf: float on deep water (never on lava or past the map's edge).

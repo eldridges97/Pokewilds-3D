@@ -35,6 +35,11 @@ var wild: Wild
 var battle: Battle
 var menu: GameMenu
 var audio: AudioStreamPlayer
+var map_tex: ImageTexture
+var minimap: TextureRect
+var mini_atlas: AtlasTexture
+var waypoints: Array = []
+var features: Features
 var cave: Cave
 var cave_cool := 0.0
 var cave_door := Vector3.ZERO
@@ -93,11 +98,29 @@ func _ready() -> void:
 	battle = Battle.new()
 	add_child(battle)
 	battle.setup(self)
+	features = Features.new()
+	features.main = self
+	add_child(features)
 	menu = GameMenu.new()
 	add_child(menu)
 	menu.setup(self)
 	audio = AudioStreamPlayer.new()
 	add_child(audio)
+	minimap = TextureRect.new()
+	minimap.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	minimap.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	minimap.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	minimap.position = Vector2(-196, 214)
+	minimap.size = Vector2(180, 180)
+	mini_atlas = AtlasTexture.new()
+	minimap.texture = mini_atlas
+	var dot := ColorRect.new()
+	dot.color = Color(1, 0.25, 0.25)
+	dot.size = Vector2(8, 8)
+	dot.position = Vector2(86, 86)
+	minimap.add_child(dot)
+	ui_layer.add_child(minimap)
+	apply_options()
 	if OS.get_environment("PW3D_SHOT") == "": party.choose_starter(ui_layer)
 	else:
 		party.team.append(BattleEngine.make_pokemon("charmander", 8))
@@ -216,8 +239,10 @@ func _process(delta: float) -> void:
 		camera.global_position = camera.global_position.lerp(target, minf(1.0, delta * 8.0))
 		camera.look_at(camera.global_position - off + Vector3(0, 0.6, 0))
 		sun.directional_shadow_max_distance = 45.0 * maxf(1.0, zoom)
-	info.text = "%d fps   %s island %d   %s%s" % [Engine.get_frames_per_second(), gen.type if gen else "",
-		seed_value, clock.label(), "   cave" if cave != null else ""]
+	info.text = ("%d fps   " % Engine.get_frames_per_second() if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s island %d   %s%s" % [gen.type if gen else "", seed_value, clock.label(), "   cave" if cave != null else ""]
+	if map_tex != null and minimap.visible:
+		var pp := player.global_position if cave == null else cave_door
+		mini_atlas.region = Rect2(pp.x - 24, pp.z - 24, 48, 48)
 
 func _build_world() -> void:
 	var t0 := Time.get_ticks_msec()
@@ -293,7 +318,11 @@ func _build_world() -> void:
 	var flora := Flora.place(gen, world_root, seed_value)
 	print("Flora %d" % flora)
 	clock.island(gen)
+	map_tex = MapView.build(gen)
+	mini_atlas.atlas = map_tex
+	waypoints.clear()
 	survival.reset_world(world_root)
+	survival.again.visible = false
 	wild.reset(world_root)
 	party.changed()
 	# Cave mouths against the cliff foot.
@@ -339,6 +368,16 @@ func _ground_layers() -> Texture2DArray:
 	_layers = Texture2DArray.new()
 	_layers.create_from_images(images)
 	return _layers
+
+func CraftingData_REGI() -> Dictionary:
+	return preload("res://scripts/crafting_data.gd").REGI_RECIPES[1]
+
+func apply_options() -> void:
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(0.001, Options.get_value("sound") / 100.0)))
+	audio.volume_db = linear_to_db(maxf(0.001, Options.get_value("cries") / 100.0))
+	minimap.visible = Options.get_value("minimap")
+	Engine.time_scale = Options.get_value("game_speed")
+	info.visible = true
 
 func cry(species: String) -> void:
 	var path := "res://assets/cries/%s.ogg" % PokemonData.canonical_species(species)
@@ -392,10 +431,12 @@ func _enter_cave(n: int) -> void:
 	clock.in_cave = true
 	cave_cool = 1.0
 	wild.reset(cave.root)
+	survival.stations.append(["PEDESTAL", cave.pedestal])
 
 func _leave_cave(back: bool) -> void:
 	cave.root.queue_free()
 	cave = null
+	survival.stations = survival.stations.filter(func(s): return s[0] != "PEDESTAL")
 	if world_root != null: wild.reset(world_root)
 	clock.in_cave = false
 	sea_plane.visible = true
@@ -451,8 +492,42 @@ func _shot_run() -> void:
 		print("TEST stone -> ", party.team[1].species, " | ", status.text)
 		party.team.append(BattleEngine.make_pokemon("blastoise", 30)); party.changed()
 		print("TEST field ", menu.field_moves(), " surf ", player.can_surf)
+		# House: a ring of walls with a door, roofed over.
+		survival.give("LOG", 60); survival.give("GRASS", 60)
+		var house_at := player.global_position + Vector3(3, 0, 0)
+		for dz in range(-2, 3):
+			for dx in range(-2, 3):
+				var edge := absi(dx) == 2 or absi(dz) == 2
+				var piece := "DOOR" if dx == 0 and dz == 2 else ("WALL" if edge else "")
+				if piece != "": survival.houses.place(piece, house_at + Vector3(dx, 0, dz))
+		for dz in range(-2, 3):
+			for dx in range(-2, 3):
+				survival.houses.cells.erase(Vector2i(floori(house_at.x + dx), floori(house_at.z + dz)))
+				survival.houses.place("ROOF", house_at + Vector3(dx, 0, dz))
+		survival.houses.place("BED", house_at + Vector3(-1, 0, -1))
+		print("TEST house cells ", survival.houses.cells.size())
+		camera.global_position = player.global_position + CAM_OFFSET
+		for f in 10: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(prefix + "_house.png")
+		var legends := 0
+		for n in 3000:
+			if features.legend_for(player.global_position.x, player.global_position.z) != "": legends += 1
+		print("TEST legend rolls hit ", legends, "/3000 biome ", features.biome_at(player.global_position.x, player.global_position.z))
+		survival.give("HELIX FOSSIL")
+		features.revive("HELIX FOSSIL")
+		print("TEST fossil ", status.text)
+		party.team.append(BattleEngine.make_pokemon("diglett", 10)); party.changed()
+		features.dig(player.global_position)
+		print("TEST dig ", status.text)
+		survival.give("MIRACLE SEED")
+		features.plant("MIRACLE SEED", player.global_position + Vector3(-2, 0, 0))
+		print("TEST saplings ", features.saplings.size())
+		survival.give("HARD STONE", 47); survival.give("SPELL TAG")
+		features.wake_regi(CraftingData_REGI())
+		print("TEST regi battle ", battle.active, " ", battle.wild.get("species", ""))
+		if battle.active: battle._end(false)
 		menu.toggle()
-		for t in [0, 2]:
+		for t in [0, 5, 6]:
 			menu.tabs.current_tab = t
 			menu.refresh()
 			for f in 6: await get_tree().process_frame

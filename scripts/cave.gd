@@ -17,6 +17,7 @@ var root: Node3D
 var entry: Vector3      # where you appear
 var exit_z: float       # walk below this and you leave
 var open_cells: PackedByteArray
+var pedestal := Vector3.ZERO
 
 func blocked(x: float, z: float) -> bool:
 	var i := int(x - ORIGIN.x)
@@ -81,7 +82,7 @@ func _init(seed_value: int, strip: int) -> void:
 	root.position = ORIGIN
 	root.add_child(_mesh(open, height, strip, ex, rng))
 	root.add_child(_bodies(open, height))
-	_decor(open, dist, dist[far], rng)
+	_decor(open, dist, dist[far], rng, far)
 	entry = ORIGIN + Vector3(ex + 0.5, 0.1, H - 3.0)
 	exit_z = ORIGIN.z + H - 1.2
 
@@ -168,7 +169,7 @@ func _bodies(open: PackedByteArray, height: PackedFloat32Array) -> StaticBody3D:
 		body.add_child(cs)
 	return body
 
-func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: RandomNumberGenerator) -> void:
+func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: RandomNumberGenerator, far_cell: int) -> void:
 	var spots := {}
 	var solid: Array[Vector3] = []
 	var lights := 0
@@ -197,6 +198,9 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 		if not spots.has(name): spots[name] = []
 		spots[name].append(p)
 		if name != "cave_rocks1": solid.append(p)
+	# The Regi pedestal at the far end.
+	pedestal = ORIGIN + Vector3(far_cell % W + 0.5, 0, far_cell / W + 0.5)
+	spots["cave1_regipedistal1"] = [pedestal - ORIGIN]
 	for name in spots:
 		Flora._batch(root, "cave:" + name, spots[name], rng)
 	var body := StaticBody3D.new()

@@ -171,6 +171,21 @@ static func _batch(parent: Node3D, name: String, list: Array, rng: RandomNumberG
 	parent.add_child(mmi)
 	return mm
 
+## A grown tree (from a planted sapling), gatherable like the rest.
+static func grow_tree(parent: Node3D, p: Vector3, name: String) -> void:
+	var mm := _batch(parent, name, [p], RandomNumberGenerator.new())
+	objects.append([name, p, mm, 0])
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var cyl := CylinderShape3D.new()
+	cyl.radius = 0.35
+	cyl.height = 2.0
+	cs.shape = cyl
+	cs.position = p + Vector3(0, 1.0, 0)
+	body.add_child(cs)
+	parent.add_child(body)
+	shapes[p] = cs
+
 ## Removes the object nearest to p (within reach); returns its name or "".
 static func take(p: Vector3, reach: float) -> String:
 	var best := -1
