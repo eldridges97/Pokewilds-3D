@@ -549,7 +549,15 @@ func _shot_run() -> void:
 			for f in 20: await get_tree().process_frame
 			get_viewport().get_texture().get_image().save_png(prefix + "_cave.png")
 			print("TEST cave y ", player.global_position)
-			_leave_cave(true)
+			# Walk south out of the cave like a player would.
+			for f in 30: await get_tree().process_frame
+			Input.action_press("ui_down")
+			for f in 600:
+				await get_tree().process_frame
+				if cave == null: break
+			Input.action_release("ui_down")
+			print("TEST walked out ", cave == null, " at ", player.global_position)
+			if cave != null: _leave_cave(true)
 		# Wild Pokémon around, then a battle: one attack and a ball.
 		for f in 200: await get_tree().process_frame
 		print("TEST wild ", wild.mons.size(), " ", wild.mons.map(func(m): return "%s L%d" % [m.record.species, m.record.level]))

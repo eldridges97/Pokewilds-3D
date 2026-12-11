@@ -15,7 +15,7 @@ const PX := 1.5 / 16.0
 
 var root: Node3D
 var entry: Vector3      # where you appear
-var exit_z: float       # walk below this and you leave
+var exit_z: float       # walk below this and you leave (inside the lit exit tile; the wall row behind it stops the player at H - 1.3)
 var open_cells: PackedByteArray
 var pedestal := Vector3.ZERO
 
@@ -84,7 +84,7 @@ func _init(seed_value: int, strip: int) -> void:
 	root.add_child(_bodies(open, height))
 	_decor(open, dist, dist[far], rng, far)
 	entry = ORIGIN + Vector3(ex + 0.5, 0.1, H - 3.0)
-	exit_z = ORIGIN.z + H - 1.2
+	exit_z = ORIGIN.z + H - 1.6
 
 func _mesh(open: PackedByteArray, height: PackedFloat32Array, strip: int, ex: int, rng: RandomNumberGenerator) -> MeshInstance3D:
 	var floors := [SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new()]
