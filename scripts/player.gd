@@ -12,6 +12,9 @@ var anim_time := 0.0
 var sprite: MeshInstance3D
 var mat: ShaderMaterial
 var gen: IslandGen
+var can_surf := false     # a team member knows Surf
+var surfing := false
+var riding := false       # Ride: faster on land
 const WADE_MAX := 0.6   # deeper water stops you (Surf comes later)
 
 func _ready() -> void:
@@ -45,6 +48,22 @@ func _physics_process(delta: float) -> void:
 	dir = dir.limit_length(1.0)
 	var running := Input.is_physical_key_pressed(KEY_SHIFT) or stick.length() > 0.9
 	var speed := RUN if running else SPEED
+	if riding: speed *= 1.6
+	# Surf: float on deep water (never on lava or past the map's edge).
+	if gen != null and can_surf:
+		var ahead := global_position + Vector3(dir.x, 0, dir.y) * 0.6
+		var d := gen.water_depth(ahead.x, ahead.z)
+		var here := gen.water_depth(global_position.x, global_position.z)
+		if surfing or (d > WADE_MAX and d < 90.0):
+			if d >= 90.0: dir = Vector2.ZERO
+			global_position.x += dir.x * SPEED * 1.2 * delta
+			global_position.z += dir.y * SPEED * 1.2 * delta
+			here = gen.water_depth(global_position.x, global_position.z)
+			surfing = here > 0.3
+			global_position.y = gen.height_at(global_position.x, global_position.z) + here - 0.35 if surfing else gen.height_at(global_position.x, global_position.z) + 0.1
+			velocity = Vector3.ZERO
+			_animate(dir, false, delta)
+			return
 	# Wading slows you down.
 	if gen != null and gen.water_depth(global_position.x, global_position.z) > 0.15:
 		speed *= 0.55
@@ -76,6 +95,9 @@ func _physics_process(delta: float) -> void:
 		if global_position.y < ground - 0.5:
 			global_position.y = gen.height_at(global_position.x, global_position.z) + 0.1
 			velocity = Vector3.ZERO
+	_animate(dir, running, delta)
+
+func _animate(dir: Vector2, running: bool, delta: float) -> void:
 	var moving := dir.length() > 0.1
 	if moving:
 		if absf(dir.x) > absf(dir.y): facing = 2 if dir.x < 0 else 3

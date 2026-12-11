@@ -19,6 +19,7 @@ var root: Node3D
 var mons: Array[MonActor] = []
 var rng := RandomNumberGenerator.new()
 var tick := 0.0
+var repel := 0.0
 
 func reset(parent: Node3D) -> void:
 	mons.clear()
@@ -37,7 +38,8 @@ func _process(delta: float) -> void:
 			if Vector2(m.position.x - p.x, m.position.z - p.z).length() > FAR + 6.0:
 				mons.erase(m)
 				m.queue_free()
-		if mons.size() < MAX: _spawn(p)
+		repel -= 0.7
+		if mons.size() < MAX and repel <= 0.0: _spawn(p)
 	for m in mons:
 		m.wait -= delta
 		if m.wait <= 0.0 and not m.step_to(m.target, delta, main.ground_y):
@@ -46,7 +48,7 @@ func _process(delta: float) -> void:
 			if _walkable(t.x, t.z): m.target = t
 		elif m.wait > 0.0:
 			m.step_to(m.position, delta, main.ground_y)
-		if Vector2(m.position.x - p.x, m.position.z - p.z).length() < 0.9:
+		if Vector2(m.position.x - p.x, m.position.z - p.z).length() < 0.9 and not main.menu.is_open:
 			mons.erase(m)
 			main.battle.start(m.record, m)
 			return
@@ -65,6 +67,7 @@ func _spawn(p: Vector3) -> void:
 		var x := p.x + cos(a) * r
 		var z := p.z + sin(a) * r
 		if not _walkable(x, z): continue
+		if main.cave == null and main.gen.water_depth(x, z) > 0.05: continue
 		var route := ""
 		if main.cave != null:
 			if absf(x - Cave.ORIGIN.x - Cave.W * 0.5) > Cave.W * 0.5 or absf(z - Cave.ORIGIN.z - Cave.H * 0.5) > Cave.H * 0.5: continue

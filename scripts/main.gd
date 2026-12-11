@@ -33,6 +33,8 @@ var survival: Survival
 var party: Party
 var wild: Wild
 var battle: Battle
+var menu: GameMenu
+var audio: AudioStreamPlayer
 var cave: Cave
 var cave_cool := 0.0
 var cave_door := Vector3.ZERO
@@ -91,6 +93,11 @@ func _ready() -> void:
 	battle = Battle.new()
 	add_child(battle)
 	battle.setup(self)
+	menu = GameMenu.new()
+	add_child(menu)
+	menu.setup(self)
+	audio = AudioStreamPlayer.new()
+	add_child(audio)
 	if OS.get_environment("PW3D_SHOT") == "": party.choose_starter(ui_layer)
 	else:
 		party.team.append(BattleEngine.make_pokemon("charmander", 8))
@@ -333,6 +340,21 @@ func _ground_layers() -> Texture2DArray:
 	_layers.create_from_images(images)
 	return _layers
 
+func cry(species: String) -> void:
+	var path := "res://assets/cries/%s.ogg" % PokemonData.canonical_species(species)
+	if ResourceLoader.exists(path):
+		audio.stream = load(path)
+		audio.play()
+
+func sfx(name: String) -> void:
+	var path := "res://assets/sounds/%s.ogg" % name
+	if ResourceLoader.exists(path):
+		var p := AudioStreamPlayer.new()
+		p.stream = load(path)
+		add_child(p)
+		p.play()
+		p.finished.connect(p.queue_free)
+
 func blackout() -> void:
 	if cave != null: _leave_cave(false)
 	var sp := gen.spawn
@@ -404,9 +426,38 @@ func _shot_run() -> void:
 			got += 1
 		survival.bag["LOG"] = survival.bag.get("LOG", 0) + 4
 		survival.bag["GRASS"] = survival.bag.get("GRASS", 0) + 3
-		survival.craft(Survival.RECIPES[1])
-		survival.craft(Survival.RECIPES[0])
-		print("TEST bag ", survival.bag, " placed ", survival.placed.get_child_count())
+		var by_name := func(n: String) -> Dictionary:
+			for r in survival.recipes():
+				if r.name == n: return r
+			return {}
+		survival.craft(by_name.call("CAMPFIRE"))
+		survival.craft(by_name.call("TORCH"))
+		survival.give("RED APRICORN", 2)
+		survival.give("CHARCOAL", 2); survival.give("HARD STONE", 2)
+		survival.craft(by_name.call("POKE BALL"))
+		survival.craft(by_name.call("LEVEL BALL"))
+		player.global_position += Vector3(1.5, 0, 0)
+		survival.craft(by_name.call("KILN"))
+		survival.give("METAL COAT", 1)
+		survival.craft(by_name.call("GREAT BALL"))
+		print("TEST recipes here ", survival.recipes().size(), " bag ", survival.bag, " stations ", survival.stations.size())
+		survival.give("POTION", 1); survival.give("FIRE STONE", 1)
+		party.team[0].hp = 3
+		menu.pending_item = "POTION"; menu._use_on(0)
+		print("TEST potion -> hp ", party.team[0].hp, " | ", status.text)
+		var vul := BattleEngine.make_pokemon("vulpix", 10)
+		party.team.append(vul)
+		menu.pending_item = "FIRE STONE"; menu._use_on(1)
+		print("TEST stone -> ", party.team[1].species, " | ", status.text)
+		party.team.append(BattleEngine.make_pokemon("blastoise", 30)); party.changed()
+		print("TEST field ", menu.field_moves(), " surf ", player.can_surf)
+		menu.toggle()
+		for t in [0, 2]:
+			menu.tabs.current_tab = t
+			menu.refresh()
+			for f in 6: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_menu%d.png" % t)
+		menu.toggle()
 		camera.global_position = player.global_position + CAM_OFFSET
 		for f in 20: await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(prefix + "_craft.png")

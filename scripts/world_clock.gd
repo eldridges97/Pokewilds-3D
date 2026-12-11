@@ -18,6 +18,7 @@ var wet := 0.0
 var cold := 0.5          # island's mean temperature, 0..1
 var arid := 0.5
 var in_cave := false
+var flash := 0.0         # Flash: a bigger, brighter light
 var rain: CPUParticles3D
 var snow: CPUParticles3D
 var rng := RandomNumberGenerator.new()
@@ -108,8 +109,8 @@ func _process(delta: float) -> void:
 		env.ambient_light_energy = 0.25
 		env.background_color = Color(0.02, 0.02, 0.03)
 		env.fog_enabled = false
-		lamp.light_energy = 1.6
-		lamp.omni_range = 9.0
+		lamp.light_energy = 1.6 + flash
+		lamp.omni_range = 9.0 + flash * 8.0
 		RenderingServer.global_shader_parameter_set("daylight", 0.4)
 		rain.emitting = false
 		snow.emitting = false
@@ -123,8 +124,8 @@ func _process(delta: float) -> void:
 	var sky := Color(0.04, 0.06, 0.16).lerp(Color(0.53, 0.78, 0.92), day).lerp(Color(0.95, 0.55, 0.4), dusk * 0.5)
 	env.background_color = sky.lerp(Color(0.55, 0.58, 0.62) * day + Color(0.05, 0.05, 0.08), cloud)
 	RenderingServer.global_shader_parameter_set("daylight", lerpf(0.35, 1.0, day) * (1.0 - cloud * 0.3))
-	lamp.light_energy = (1.0 - day) * 1.4
-	lamp.omni_range = 7.0
+	lamp.light_energy = (1.0 - day) * (1.4 + flash)
+	lamp.omni_range = 7.0 + flash * 6.0
 	env.fog_enabled = weather == "fog"
 	env.fog_light_color = env.background_color
 	env.fog_density = 0.04

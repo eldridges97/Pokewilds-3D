@@ -67,12 +67,14 @@ func _label(at: Vector2) -> Label:
 func start(record: Dictionary, actor: MonActor) -> void:
 	lead = main.party.lead()
 	if lead.is_empty():
-		actor.queue_free()
+		if actor != null: actor.queue_free()
 		return
 	active = true
 	wild = record
 	wild_actor = actor
-	actor.visible = false
+	if actor != null: actor.visible = false
+	main.menu.seen[PokemonData.canonical_species(wild.species)] = 1
+	main.cry(wild.species)
 	turn = 1
 	main.player.process_mode = Node.PROCESS_MODE_DISABLED
 	box.visible = true
@@ -96,8 +98,26 @@ func _menu() -> void:
 	for c in buttons.get_children(): c.queue_free()
 	for mv in lead.moves:
 		_button(String(mv).capitalize(), _fight.bind(mv))
-	_button("Ball x%d" % main.survival.bag.get("POKE BALL", 0), _ball)
+	_button("Bag", _bag)
 	_button("Run", _run)
+
+func _bag() -> void:
+	for c in buttons.get_children(): c.queue_free()
+	var bag: Dictionary = main.survival.bag
+	for item in bag:
+		if item.ends_with(" BALL"): _button("%s x%d" % [item.capitalize(), bag[item]], _ball.bind(item))
+		elif main.menu.ITEM_RULES.has(item): _button("%s x%d" % [item.capitalize(), bag[item]], _item.bind(item))
+	_button("Back", _menu)
+
+func _item(item: String) -> void:
+	var msg: String = main.menu.use_item(lead, item)
+	if msg.begins_with("It won't"):
+		_say(msg)
+		return
+	busy = true
+	main.survival.take(item)
+	await _pause(msg)
+	await _enemy_turn()
 
 func _button(label: String, cb: Callable) -> void:
 	var b := Button.new()
@@ -138,7 +158,10 @@ func _after() -> void:
 		await _pause("The wild %s fainted!" % _name(wild))
 		var exp := BattleEngine.experience_reward(wild)
 		await _pause("%s gained %d EXP." % [_name(lead), exp])
-		for m in BattleEngine.grant_experience(lead, exp): await _pause(m)
+		main.sfx("xp-gain1")
+		for m in BattleEngine.grant_experience(lead, exp):
+			if "grew to" in m: main.sfx("xp-levelup1")
+			await _pause(m)
 		main.party.changed()
 		_end(true)
 		return
@@ -157,22 +180,29 @@ func _after() -> void:
 	busy = false
 	_menu()
 
-func _ball() -> void:
-	if main.survival.bag.get("POKE BALL", 0) <= 0:
-		_say("No Poké Balls left. Craft some from apricorns at a campfire.")
+func _ball(ball := "POKE BALL") -> void:
+	if not main.survival.take(ball):
+		_say("No %s left. Craft balls from apricorns at a campfire." % ball.capitalize())
 		return
 	busy = true
-	main.survival.bag["POKE BALL"] -= 1
-	main.survival._show()
-	await _pause("You threw a POKE BALL!")
-	var rate := SourceBattleRules.ball_rate(wild, lead, "POKE BALL", {"turn": turn})
+	await _pause("You threw a %s!" % ball)
+	var night: bool = main.clock.is_night() or main.cave != null
+	var rate := SourceBattleRules.ball_rate(wild, lead, ball, {"turn": turn, "night": night, "dark": night,
+		"surfing": main.player.surfing, "fishing": wild_actor == null})
+	if ball == "MASTER BALL": rate = 255
 	var threshold := SourceBattleRules.catch_threshold(wild, rate)
 	if rng.randi_range(0, 255) <= threshold:
+		main.sfx("catch_fanfare")
+		main.menu.caught[PokemonData.canonical_species(wild.species)] = 1
+		wild["pokeball"] = ball
 		await _pause("Gotcha! %s was caught!" % _name(wild))
 		await _pause(main.party.add(wild))
 		_end(true)
 		return
 	await _pause("Oh no! It broke free!")
+	await _enemy_turn()
+
+func _enemy_turn() -> void:
 	var ai := BattleEngine.choose_ai_action(wild, [lead], [], {}, rng)
 	var r := BattleEngine.use_move(wild, lead, ai.get("move", "TACKLE"), rng)
 	await _pause(String(r.get("message", "")))

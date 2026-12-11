@@ -9,6 +9,12 @@ var boxed: Array = []
 var follower: MonActor
 var label: Label
 var trail: Array[Vector3] = []
+var had_surf := false
+
+func needs_heal() -> bool:
+	for p in team:
+		if p.hp < p.max_hp or p.status != "": return true
+	return false
 
 func setup(layer: CanvasLayer, m: Node) -> void:
 	main = m
@@ -60,9 +66,7 @@ func heal_all() -> void:
 		p.hp = p.max_hp
 		p.status = ""
 		BattleEngine.reset_battle_state(p)
-		for i in p.moves.size():
-			var mi := PokemonData.move_info(p.moves[i])
-			if p.pp is Array and i < p.pp.size(): p.pp[i] = int(mi.get("pp", 10))
+		BattleEngine.refill_pp(p)
 	changed()
 
 func changed() -> void:
@@ -81,6 +85,12 @@ func changed() -> void:
 		follower.position = main.player.global_position
 		trail.clear()
 	if follower != null: follower.record = l
+	var surf := false
+	for p in team:
+		if "SURF" in FieldMoves.moves_for(p.species): surf = true
+	if not surf: main.player.can_surf = false
+	elif not main.player.can_surf and not had_surf: main.player.can_surf = true
+	had_surf = surf
 
 func _process(delta: float) -> void:
 	if follower == null or not is_instance_valid(follower): return
