@@ -288,7 +288,7 @@ func _edge_check() -> void:
 	if dir.x != 0 and dir.y != 0:
 		if minf(p.x, s - p.x) < minf(p.z, s - p.z): dir.y = 0
 		else: dir.x = 0
-	if dir == Vector2i.ZERO or not player.surfing: return
+	if dir == Vector2i.ZERO or not (player.surfing or player.flying): return
 	var want := Vector2i(world_x + dir.x, world_y + dir.y)
 	if job.is_empty() or Vector2i(job.wx, job.wy) != want:
 		if job_task >= 0: return   # wait for the one running
@@ -403,14 +403,16 @@ func _build_world() -> void:
 	print("Lava meshes %d" % world_root.get_children().filter(func(n): return n is MeshInstance3D and n.material_override == lava).size())
 	built_lava.clear()
 	player.gen = gen
-	# One height-map collider for the whole island (samples 1 m apart).
+	# One height-map collider for the whole island from the drawn mesh's
+	# 0.5 m samples (the 1 m heights let the player sink into cliffs).
 	var body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var hm := HeightMapShape3D.new()
-	hm.map_width = IslandGen.SIZE
-	hm.map_depth = IslandGen.SIZE
-	hm.map_data = gen.heights
+	hm.map_width = IslandGen.FS
+	hm.map_depth = IslandGen.FS
+	hm.map_data = gen.fine_heights
 	shape.shape = hm
+	shape.scale = Vector3(1.0 / IslandGen.FINE, 1.0, 1.0 / IslandGen.FINE)
 	body.position = Vector3((IslandGen.SIZE - 1) * 0.5, 0, (IslandGen.SIZE - 1) * 0.5)
 	body.add_child(shape)
 	world_root.add_child(body)
@@ -583,6 +585,38 @@ func _shot_run() -> void:
 		get_viewport().get_texture().get_image().save_png(prefix + "_pad.png")
 		tch.call(0, sr.get_center(), false)
 		print("TEST pad moved x ", snappedf(player.global_position.x - from.x, 0.1), " zoom ", z0, "->", zoom, " stick ", pad.value)
+		# Sinking: walk into cliffs from many spots; the feet must stay on the drawn ground.
+		var worst := 0.0
+		var worst_at := Vector3.ZERO
+		var trng := RandomNumberGenerator.new()
+		trng.seed = 5
+		for n in 24:
+			var q := Vector2(trng.randf_range(20, IslandGen.SIZE - 20), trng.randf_range(20, IslandGen.SIZE - 20))
+			if gen.water_depth(q.x, q.y) > 0.0: continue
+			player.global_position = Vector3(q.x, gen.height_at(q.x, q.y) + 0.05, q.y)
+			player.velocity = Vector3.ZERO
+			pad.value = Vector2.from_angle(trng.randf() * TAU)
+			pad.run = true
+			for f in 90:
+				await get_tree().physics_frame
+				var gp := player.global_position
+				var d := gen.height_at(gp.x, gp.z) - gp.y
+				if gen.water_depth(gp.x, gp.z) <= 0.0 and d > worst:
+					worst = d
+					worst_at = gp
+		pad.value = Vector2.ZERO
+		pad.run = false
+		print("TEST sink worst ", snappedf(worst, 0.01), " m at ", worst_at.round())
+		# Fly: up over the land, out over the sea.
+		player.global_position = from
+		player.flying = true
+		pad.value = Vector2(-1, 0)
+		for f in 60: await get_tree().physics_frame
+		var fp := player.global_position
+		print("TEST fly height above ground ", snappedf(fp.y - maxf(gen.height_at(fp.x, fp.z), 0.0), 0.1))
+		pad.value = Vector2.ZERO
+		player.flying = false
+		player.global_position = from
 		# Test tools: hold Start, shoot each tab, try a few buttons.
 		var st := pad.rect_of("Start").get_center()
 		tch.call(3, st, true)

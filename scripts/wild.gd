@@ -48,7 +48,7 @@ func _process(delta: float) -> void:
 			if _walkable(t.x, t.z): m.target = t
 		elif m.wait > 0.0:
 			m.step_to(m.position, delta, main.ground_y)
-		if Vector2(m.position.x - p.x, m.position.z - p.z).length() < 0.9 and not main.menu.is_open:
+		if Vector2(m.position.x - p.x, m.position.z - p.z).length() < 0.9 and not main.menu.is_open and not main.player.flying:
 			mons.erase(m)
 			main.battle.start(m.record, m)
 			return

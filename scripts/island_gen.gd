@@ -753,15 +753,38 @@ func _pick_spawn() -> void:
 ## Lowest of the four ground samples round a point: anything below this is
 ## under the island.
 func height_min(x: float, z: float) -> float:
-	var i := clampi(int(x), 0, SIZE - 2)
-	var j := clampi(int(z), 0, SIZE - 2)
-	var k := j * SIZE + i
-	return minf(minf(heights[k], heights[k + 1]), minf(heights[k + SIZE], heights[k + SIZE + 1]))
+	if fine_heights.is_empty():
+		var i := clampi(int(x), 0, SIZE - 2)
+		var j := clampi(int(z), 0, SIZE - 2)
+		var k := j * SIZE + i
+		return minf(minf(heights[k], heights[k + 1]), minf(heights[k + SIZE], heights[k + SIZE + 1]))
+	var fi := clampi(int(x * FINE), 0, FS - 2)
+	var fj := clampi(int(z * FINE), 0, FS - 2)
+	var f := fj * FS + fi
+	return minf(minf(fine_heights[f], fine_heights[f + 1]), minf(fine_heights[f + FS], fine_heights[f + FS + 1]))
 
+## Ground height as drawn: the render mesh's 0.5 m samples (the coarse 1 m
+## heights differ from it at cliffs, which let the player sink into them).
 func height_at(x: float, z: float) -> float:
-	var i := clampi(int(round(x)), 0, SIZE - 1)
-	var j := clampi(int(round(z)), 0, SIZE - 1)
-	return heights[j * SIZE + i]
+	if fine_heights.is_empty():
+		return heights[clampi(int(round(z)), 0, SIZE - 1) * SIZE + clampi(int(round(x)), 0, SIZE - 1)]
+	var fx := clampf(x * FINE, 0.0, FS - 1.001)
+	var fz := clampf(z * FINE, 0.0, FS - 1.001)
+	var fi := int(fx)
+	var fj := int(fz)
+	var tx := fx - fi
+	var tz := fz - fj
+	var f := fj * FS + fi
+	# Same triangle split as TerrainBuilder: along the flatter diagonal.
+	var h0 := fine_heights[f]
+	var h1 := fine_heights[f + 1]
+	var h2 := fine_heights[f + FS]
+	var h3 := fine_heights[f + FS + 1]
+	if absf(h0 - h3) <= absf(h1 - h2):
+		if tx >= tz: return h0 + (h1 - h0) * tx + (h3 - h1) * tz
+		return h0 + (h3 - h2) * tx + (h2 - h0) * tz
+	if tx + tz <= 1.0: return h0 + (h1 - h0) * tx + (h2 - h0) * tz
+	return h3 + (h2 - h3) * (1.0 - tx) + (h1 - h3) * (1.0 - tz)
 
 ## Depth of water at a point (0 on dry ground; deep beyond the map).
 func water_depth(x: float, z: float) -> float:

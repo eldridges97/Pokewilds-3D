@@ -140,8 +140,13 @@ func _world(g: GridContainer) -> void:
 	_flag(g, "Walk through walls", "noclip", func(on): main.player.noclip = on)
 	_flag(g, "Fast walk", "fast", func(on): main.player.speed_mult = 3.0 if on else 1.0)
 	_flag(g, "Fly (no Pokémon needed)", "fly", func(on):
-		main.player.noclip = on or flags.get("noclip", false)
-		main.player.speed_mult = 3.0 if on or flags.get("fast", false) else 1.0)
+		main.player.flying = on
+		if not on:
+			var p: Vector3 = main.player.global_position
+			var deep: bool = main.gen.water_depth(p.x, p.z) > Player.WADE_MAX
+			main.player.surfing = deep
+			main.player.can_surf = main.player.can_surf or deep
+			main.player.global_position.y = main.gen.height_at(p.x, p.z) + (0.0 if deep else 0.1))
 	_flag(g, "FPS counter", "fps", func(on): Options.set_value("fps_counter", on))
 	_b(g, "◀ biome", func(): biome_i = posmod(biome_i - 1, BIOMES.size()))
 	_b(g, "Go: " + BIOMES[biome_i].capitalize(), func(): _to_biome(BIOMES[biome_i]))

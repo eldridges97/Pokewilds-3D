@@ -10,6 +10,7 @@ var stick := Vector2.ZERO        # from the touch pad, -1..1
 var pad_run := false             # the pad's X button
 var speed_mult := 1.0            # debug: fast walk
 var noclip := false              # debug: walk through walls (stays on the ground)
+var flying := false              # debug: fly over land and sea, 4 m up
 var facing := 0                  # 0 down 1 up 2 left 3 right
 var anim_time := 0.0
 var sprite: MeshInstance3D
@@ -52,6 +53,17 @@ func _physics_process(delta: float) -> void:
 	var running: bool = Input.is_physical_key_pressed(KEY_SHIFT) or pad_run or (Options.get_value("auto_run") and dir.length() > 0.1)
 	var speed := (RUN if running else SPEED) * speed_mult
 	if riding: speed *= 1.6
+	if flying:
+		global_position.x += dir.x * speed * 1.6 * delta
+		global_position.z += dir.y * speed * 1.6 * delta
+		var below := 0.0
+		if gen != null and global_position.x >= 0 and global_position.z >= 0 and global_position.x <= IslandGen.SIZE - 1 and global_position.z <= IslandGen.SIZE - 1:
+			below = maxf(gen.height_at(global_position.x, global_position.z), 0.0)
+		global_position.y = lerpf(global_position.y, below + 4.0, minf(1.0, delta * 4.0))
+		velocity = Vector3.ZERO
+		surfing = false
+		_animate(dir, running, delta)
+		return
 	if noclip:
 		global_position.x += dir.x * speed * delta
 		global_position.z += dir.y * speed * delta
@@ -101,10 +113,10 @@ func _physics_process(delta: float) -> void:
 				break
 	# Safety net: never below the ground (rejoin the surface right here).
 	if gen != null:
-		var ground := gen.height_min(global_position.x, global_position.z)
-		if global_position.y < ground - 0.5:
-			global_position.y = gen.height_at(global_position.x, global_position.z) + 0.1
-			velocity = Vector3.ZERO
+		var ground := gen.height_at(global_position.x, global_position.z)
+		if global_position.y < ground - 0.12:
+			global_position.y = ground + 0.02
+			velocity.y = 0.0
 	_animate(dir, running, delta)
 
 func _animate(dir: Vector2, running: bool, delta: float) -> void:
