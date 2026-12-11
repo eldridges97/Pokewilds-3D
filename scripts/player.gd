@@ -1,0 +1,63 @@
+class_name Player
+extends CharacterBody3D
+## Walks freely; terrace faces are too steep to climb, ramps are not.
+
+const SPEED := 5.0
+const RUN := 8.5
+const GRAVITY := 25.0
+
+var stick := Vector2.ZERO        # from the touch stick, -1..1
+var facing := 0                  # 0 down 1 up 2 left 3 right
+var anim_time := 0.0
+var sprite: MeshInstance3D
+var mat: ShaderMaterial
+
+func _ready() -> void:
+	floor_max_angle = deg_to_rad(42.0)
+	floor_snap_length = 0.6
+	var shape := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.32
+	cap.height = 1.1
+	shape.shape = cap
+	shape.position.y = 0.55
+	add_child(shape)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.5, 1.5)
+	quad.center_offset = Vector3(0, 0.75, 0)
+	sprite = MeshInstance3D.new()
+	sprite.mesh = quad
+	mat = ShaderMaterial.new()
+	mat.shader = load("res://shaders/actor.gdshader")
+	mat.set_shader_parameter("tex", load("res://assets/player.png"))
+	sprite.material_override = mat
+	add_child(sprite)
+
+func _physics_process(delta: float) -> void:
+	var dir := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+	if Input.is_physical_key_pressed(KEY_A): dir.x -= 1
+	if Input.is_physical_key_pressed(KEY_D): dir.x += 1
+	if Input.is_physical_key_pressed(KEY_W): dir.y -= 1
+	if Input.is_physical_key_pressed(KEY_S): dir.y += 1
+	if stick.length() > 0.15: dir = stick
+	dir = dir.limit_length(1.0)
+	var running := Input.is_physical_key_pressed(KEY_SHIFT) or stick.length() > 0.9
+	var speed := RUN if running else SPEED
+	velocity.x = dir.x * speed
+	velocity.z = dir.y * speed
+	if not is_on_floor():
+		velocity.y -= GRAVITY * delta
+	else:
+		velocity.y = -0.5
+	move_and_slide()
+	var moving := dir.length() > 0.1
+	if moving:
+		if absf(dir.x) > absf(dir.y): facing = 2 if dir.x < 0 else 3
+		else: facing = 1 if dir.y < 0 else 0
+		anim_time += delta * (1.6 if running else 1.0)
+	else:
+		anim_time = 0.0
+	var step := int(anim_time / 0.16) % 2 == 1
+	var frame := facing + (4 if step else 0)
+	mat.set_shader_parameter("frame", frame)
+	mat.set_shader_parameter("flip", 1.0 if step and facing < 2 and int(anim_time / 0.32) % 2 == 1 else 0.0)

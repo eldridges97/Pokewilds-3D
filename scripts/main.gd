@@ -1,0 +1,234 @@
+extends Node3D
+## Prototype: one generated island with real height, a 3/4 camera, a
+## billboard player, touch stick and an FPS readout.
+
+const CAM_OFFSET := Vector3(0, 15.0, 13.0)
+const CAM_FOV := 38.0
+
+var gen: IslandGen
+var player: Player
+var camera: Camera3D
+var world_root: Node3D
+var info: Label
+var status: Label
+var stick: TouchStick
+var task_id := -1
+var built_chunks: Array = []
+var gen_ms := 0
+var seed_value := 0
+var type_index := -1
+
+func _ready() -> void:
+	var env := WorldEnvironment.new()
+	var e := Environment.new()
+	e.background_mode = Environment.BG_COLOR
+	e.background_color = Color(0.53, 0.78, 0.92)
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.75, 0.80, 0.90)
+	e.ambient_light_energy = 0.55
+	e.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.environment = e
+	add_child(env)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-58, -30, 0)
+	sun.light_energy = 0.9
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 45.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	add_child(sun)
+	camera = Camera3D.new()
+	camera.fov = CAM_FOV
+	add_child(camera)
+	var water := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(2000, 2000)
+	water.mesh = plane
+	var wm := ShaderMaterial.new()
+	wm.shader = load("res://shaders/water.gdshader")
+	water.material_override = wm
+	water.position = Vector3(IslandGen.SIZE * 0.5, 0.0, IslandGen.SIZE * 0.5)
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(water)
+	player = Player.new()
+	player.process_mode = Node.PROCESS_MODE_DISABLED
+	add_child(player)
+	_build_ui()
+	seed_value = int(Time.get_unix_time_from_system()) % 100000
+	var args := OS.get_cmdline_user_args()
+	if args.size() >= 1: seed_value = int(args[0])
+	_start(args[1] if args.size() >= 2 else "")
+
+func _build_ui() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	stick = TouchStick.new()
+	stick.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(stick)
+	info = Label.new()
+	info.position = Vector2(12, 8)
+	info.add_theme_font_size_override("font_size", 22)
+	info.add_theme_color_override("font_outline_color", Color.BLACK)
+	info.add_theme_constant_override("outline_size", 6)
+	layer.add_child(info)
+	status = Label.new()
+	status.set_anchors_preset(Control.PRESET_CENTER)
+	status.add_theme_font_size_override("font_size", 34)
+	status.add_theme_color_override("font_outline_color", Color.BLACK)
+	status.add_theme_constant_override("outline_size", 8)
+	layer.add_child(status)
+	var btn := Button.new()
+	btn.text = "New island"
+	btn.add_theme_font_size_override("font_size", 26)
+	btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	btn.position = Vector2(-200, 10)
+	btn.size = Vector2(185, 56)
+	btn.pressed.connect(func(): seed_value += 1; _start(""))
+	layer.add_child(btn)
+
+func _start(t: String) -> void:
+	if task_id >= 0: return
+	if world_root != null: world_root.queue_free()
+	player.process_mode = Node.PROCESS_MODE_DISABLED
+	status.text = "Generating island..."
+	var start := Time.get_ticks_msec()
+	gen = IslandGen.new()
+	built_chunks.clear()
+	var g := gen
+	var s := seed_value
+	task_id = WorkerThreadPool.add_task(func():
+		g.generate(s, t)
+		var n := IslandGen.SIZE / TerrainBuilder.CHUNK
+		for cj in n:
+			for ci in n:
+				built_chunks.append(TerrainBuilder.chunk_arrays(g, ci, cj))
+		gen_ms = Time.get_ticks_msec() - start)
+
+func _process(delta: float) -> void:
+	if task_id >= 0 and WorkerThreadPool.is_task_completed(task_id):
+		WorkerThreadPool.wait_for_task_completion(task_id)
+		task_id = -1
+		_build_world()
+	player.stick = stick.value
+	if camera != null and player != null:
+		var target := player.global_position + CAM_OFFSET
+		camera.global_position = camera.global_position.lerp(target, minf(1.0, delta * 8.0))
+		camera.look_at(camera.global_position - CAM_OFFSET + Vector3(0, 0.6, 0))
+	info.text = "%d fps   %s island, seed %d   gen %d ms   draws %d" % [
+		Engine.get_frames_per_second(), gen.type if gen else "", seed_value, gen_ms,
+		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)]
+
+func _build_world() -> void:
+	var t0 := Time.get_ticks_msec()
+	world_root = Node3D.new()
+	add_child(world_root)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/terrain.gdshader")
+	for arrays in built_chunks:
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = mat
+		world_root.add_child(mi)
+	built_chunks.clear()
+	# One height-map collider for the whole island (samples 1 m apart).
+	var body := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var hm := HeightMapShape3D.new()
+	hm.map_width = IslandGen.SIZE
+	hm.map_depth = IslandGen.SIZE
+	hm.map_data = gen.heights
+	shape.shape = hm
+	body.position = Vector3((IslandGen.SIZE - 1) * 0.5, 0, (IslandGen.SIZE - 1) * 0.5)
+	body.add_child(shape)
+	world_root.add_child(body)
+	_place_trees()
+	var sp := gen.spawn
+	player.global_position = Vector3(sp.x, gen.height_at(sp.x, sp.y) + 0.3, sp.y)
+	player.velocity = Vector3.ZERO
+	camera.global_position = player.global_position + CAM_OFFSET
+	player.process_mode = Node.PROCESS_MODE_INHERIT
+	status.text = ""
+	print("Island %s seed %d: gen %d ms, build %d ms" % [gen.type, seed_value, gen_ms, Time.get_ticks_msec() - t0])
+	if OS.get_environment("PW3D_SHOT") != "":
+		_shot_run()
+
+func _place_trees() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	# kind: [texture, width, height] in metres (16 px = 1.5 m)
+	var kinds := {"round": ["tree_round", 3.0, 5.25], "spruce": ["tree_spruce", 1.5, 3.0], "palm": ["tree_palm", 3.0, 3.75]}
+	var spots := {"round": [], "spruce": [], "palm": []}
+	var s := IslandGen.SIZE
+	for j in range(2, s - 2):
+		for i in range(2, s - 2):
+			var k := j * s + i
+			var ground := gen.ground_at(k)
+			if ground == "": continue
+			var chance: float = {"forest": 0.05, "grass": 0.008, "cold": 0.03, "desert": 0.002, "beach": 0.01}[ground]
+			if rng.randf() >= chance: continue
+			var h := gen.heights
+			if absf(h[k + 1] - h[k - 1]) > 0.5 or absf(h[k + s] - h[k - s]) > 0.5: continue
+			var kind := "spruce" if ground == "cold" else ("palm" if ground in ["beach", "desert"] or gen.temp[k] > 0.68 else "round")
+			spots[kind].append(Vector3(i + rng.randf_range(-0.3, 0.3), h[k], j + rng.randf_range(-0.3, 0.3)))
+	for kind in spots:
+		var list: Array = spots[kind]
+		if list.is_empty(): continue
+		var quad := QuadMesh.new()
+		quad.size = Vector2(kinds[kind][1], kinds[kind][2])
+		quad.center_offset = Vector3(0, kinds[kind][2] * 0.5, 0)
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = quad
+		mm.instance_count = list.size()
+		for n in list.size():
+			var sc := rng.randf_range(0.9, 1.15)
+			mm.set_instance_transform(n, Transform3D(Basis.from_scale(Vector3(sc, sc, sc)), list[n]))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		var m := ShaderMaterial.new()
+		m.shader = load("res://shaders/sprite.gdshader")
+		m.set_shader_parameter("tex", load("res://assets/%s.png" % kinds[kind][0]))
+		mmi.material_override = m
+		world_root.add_child(mmi)
+		# Trunks block the player.
+		var body := StaticBody3D.new()
+		for p in list:
+			var cs := CollisionShape3D.new()
+			var cyl := CylinderShape3D.new()
+			cyl.radius = 0.35
+			cyl.height = 2.0
+			cs.shape = cyl
+			cs.position = p + Vector3(0, 1.0, 0)
+			body.add_child(cs)
+		world_root.add_child(body)
+
+## Test hook: PW3D_SHOT=<prefix> saves screenshots after the island is built
+## (at the spawn, at a cliff, and an overview), then quits.
+func _shot_run() -> void:
+	var prefix := OS.get_environment("PW3D_SHOT")
+	for f in 40: await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
+	# Walk-free teleport to the steepest spot near the centre.
+	var best := 0.0
+	var at := gen.spawn
+	var s := IslandGen.SIZE
+	for j in range(40, s - 40, 3):
+		for i in range(40, s - 40, 3):
+			var k := j * s + i
+			var d := absf(gen.heights[k + s] - gen.heights[k - s]) + absf(gen.heights[k + 1] - gen.heights[k - 1])
+			if d > best and gen.heights[k] > 3.0:
+				best = d
+				at = Vector2(i, j)
+	player.global_position = Vector3(at.x, gen.height_at(at.x, at.y + 3) + 0.2, at.y + 3)
+	camera.global_position = player.global_position + CAM_OFFSET
+	for f in 40: await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(prefix + "_cliff.png")
+	player.process_mode = Node.PROCESS_MODE_DISABLED
+	set_process(false)
+	camera.global_position = Vector3(s * 0.5, 230, s * 0.5 + 200)
+	camera.look_at(Vector3(s * 0.5, 0, s * 0.5))
+	camera.far = 1000
+	for f in 20: await get_tree().process_frame
+	get_viewport().get_texture().get_image().save_png(prefix + "_overview.png")
+	get_tree().quit()
