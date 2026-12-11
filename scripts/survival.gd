@@ -64,6 +64,14 @@ func _front() -> Vector3:
 	return p.global_position + DIRS[p.facing] * 1.0
 
 func act() -> void:
+	# Rest by a campfire: the team is healed.
+	if placed != null:
+		for n in placed.get_children():
+			if n is OmniLight3D and n.omni_range > 6.0 and n.position.distance_to(main.player.global_position) < 2.5:
+				main.party.heal_all()
+				main.status.text = "Your team rested by the fire."
+				get_tree().create_timer(1.5).timeout.connect(func(): main.status.text = "")
+				return
 	var got: String = Flora.take(_front(), 1.3)
 	if got == "": return
 	var item := ""

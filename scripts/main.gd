@@ -30,6 +30,9 @@ var env_e: Environment
 var ui_layer: CanvasLayer
 var clock: WorldClock
 var survival: Survival
+var party: Party
+var wild: Wild
+var battle: Battle
 var cave: Cave
 var cave_cool := 0.0
 var cave_door := Vector3.ZERO
@@ -79,6 +82,19 @@ func _ready() -> void:
 	survival = Survival.new()
 	add_child(survival)
 	survival.setup(ui_layer, self)
+	party = Party.new()
+	add_child(party)
+	party.setup(ui_layer, self)
+	wild = Wild.new()
+	wild.main = self
+	add_child(wild)
+	battle = Battle.new()
+	add_child(battle)
+	battle.setup(self)
+	if OS.get_environment("PW3D_SHOT") == "": party.choose_starter(ui_layer)
+	else:
+		party.team.append(BattleEngine.make_pokemon("charmander", 8))
+		survival.bag["POKE BALL"] = 10
 	seed_value = int(Time.get_unix_time_from_system()) % 100000
 	var args := OS.get_cmdline_user_args()
 	if args.size() >= 1: seed_value = int(args[0])
@@ -271,6 +287,8 @@ func _build_world() -> void:
 	print("Flora %d" % flora)
 	clock.island(gen)
 	survival.reset_world(world_root)
+	wild.reset(world_root)
+	party.changed()
 	# Cave mouths against the cliff foot.
 	var mouths: Array = []
 	for c in gen.caves: mouths.append(Vector3(c.x + 0.5, gen.heights[c.y * IslandGen.SIZE + c.x], c.y + 0.1))
@@ -315,6 +333,12 @@ func _ground_layers() -> Texture2DArray:
 	_layers.create_from_images(images)
 	return _layers
 
+func blackout() -> void:
+	if cave != null: _leave_cave(false)
+	var sp := gen.spawn
+	player.gen = gen
+	player.global_position = Vector3(sp.x, gen.height_at(sp.x, sp.y) + 0.3, sp.y)
+
 func ground_y(x: float, z: float) -> float:
 	return 0.0 if cave != null else gen.height_at(x, z)
 
@@ -345,10 +369,12 @@ func _enter_cave(n: int) -> void:
 	camera.global_position = player.global_position + CAM_OFFSET * zoom
 	clock.in_cave = true
 	cave_cool = 1.0
+	wild.reset(cave.root)
 
 func _leave_cave(back: bool) -> void:
 	cave.root.queue_free()
 	cave = null
+	if world_root != null: wild.reset(world_root)
 	clock.in_cave = false
 	sea_plane.visible = true
 	if world_root != null: world_root.visible = true
@@ -398,6 +424,24 @@ func _shot_run() -> void:
 			get_viewport().get_texture().get_image().save_png(prefix + "_cave.png")
 			print("TEST cave y ", player.global_position)
 			_leave_cave(true)
+		# Wild Pokémon around, then a battle: one attack and a ball.
+		for f in 200: await get_tree().process_frame
+		print("TEST wild ", wild.mons.size(), " ", wild.mons.map(func(m): return "%s L%d" % [m.record.species, m.record.level]))
+		var near := player.global_position
+		if not wild.mons.is_empty():
+			var m: MonActor = wild.mons[0]
+			player.global_position = m.position + Vector3(0, 0.2, 3)
+			camera.global_position = player.global_position + CAM_OFFSET
+			for f in 15: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_wild.png")
+			wild.mons.erase(m)
+			battle.start(m.record, m)
+			for f in 10: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_battle.png")
+			await battle._fight(battle.lead.moves[0])
+			print("TEST after fight: wild hp ", battle.wild.hp, " lead hp ", battle.lead.hp, " active ", battle.active)
+			if battle.active: await battle._ball()
+			print("TEST team ", party.team.map(func(p): return "%s L%d %d/%d" % [p.species, p.level, p.hp, p.max_hp]), " balls ", survival.bag.get("POKE BALL"))
 		player.process_mode = Node.PROCESS_MODE_DISABLED
 		set_process(false)
 		get_tree().quit()

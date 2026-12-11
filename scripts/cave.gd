@@ -16,6 +16,13 @@ const PX := 1.5 / 16.0
 var root: Node3D
 var entry: Vector3      # where you appear
 var exit_z: float       # walk below this and you leave
+var open_cells: PackedByteArray
+
+func blocked(x: float, z: float) -> bool:
+	var i := int(x - ORIGIN.x)
+	var j := int(z - ORIGIN.z)
+	if i < 0 or j < 0 or i >= W or j >= H: return true
+	return open_cells[j * W + i] == 0
 
 func _init(seed_value: int, strip: int) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -69,6 +76,7 @@ func _init(seed_value: int, strip: int) -> void:
 		for dj in range(1, 5):
 			if j - dj >= 0 and open[(j - dj) * W + i] == 1: low = true
 		height[k] = LOW if low else WALL
+	open_cells = open
 	root = Node3D.new()
 	root.position = ORIGIN
 	root.add_child(_mesh(open, height, strip, ex, rng))

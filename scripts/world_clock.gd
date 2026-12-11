@@ -75,6 +75,10 @@ func _particles(c: Color, size: Vector2, amount: int, gravity: float, life: floa
 	p.emitting = false
 	return p
 
+func is_night() -> bool:
+	var f := fmod(time, 1.0)
+	return f < 0.22 or f > 0.78
+
 func season() -> int:
 	if OS.get_environment("PW3D_SEASON") != "": return int(OS.get_environment("PW3D_SEASON"))
 	return int(floor(time / SEASON_DAYS)) % 4
