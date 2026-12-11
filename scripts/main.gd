@@ -836,6 +836,10 @@ func _shot_run() -> void:
 				at = Vector2(i, j)
 	player.global_position = Vector3(at.x, gen.height_at(at.x, at.y + 3) + 0.2, at.y + 3)
 	camera.global_position = player.global_position + CAM_OFFSET
+	# Walk up against the wall, so the shot shows the sprite at its foot.
+	pad.value = Vector2(0, -1)
+	for f in 50: await get_tree().physics_frame
+	pad.value = Vector2.ZERO
 	for f in 40: await get_tree().process_frame
 	get_viewport().get_texture().get_image().save_png(prefix + "_cliff.png")
 	# A river: the steepest drop along any river cell (a waterfall if any).

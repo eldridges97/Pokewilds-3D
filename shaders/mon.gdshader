@@ -7,7 +7,13 @@ uniform int frame = 4;
 uniform float flip = 0.0;
 void vertex() {
 	vec3 base = MODEL_MATRIX[3].xyz;
-	vec3 world = base + INV_VIEW_MATRIX[0].xyz * VERTEX.x + INV_VIEW_MATRIX[1].xyz * VERTEX.y;
+	// Upright (not leaning back with the camera) so the head never sinks into a
+	// cliff or slope behind; stretched so it looks the same height on screen,
+	// and nudged toward the camera so uphill ground doesn't cut the feet.
+	vec3 right = normalize(vec3(INV_VIEW_MATRIX[0].x, 0.0, INV_VIEW_MATRIX[0].z));
+	float tall = 1.0 / max(INV_VIEW_MATRIX[1].y, 0.35);
+	vec3 world = base + right * VERTEX.x + vec3(0.0, VERTEX.y * tall, 0.0);
+	world += normalize(INV_VIEW_MATRIX[3].xyz - world) * 0.45;
 	VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
 	NORMAL = vec3(0.0, 0.0, 1.0);
 }

@@ -16,7 +16,8 @@ varying vec3 wpos;
 global uniform float season;   // 0 spring 1 summer 2 autumn 3 winter
 global uniform float wetness;  // rain darkens the ground
 
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// No sin(): it loses precision on phone GPUs at large coordinates.
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -41,6 +42,9 @@ void fragment() {
 		float score = w * (0.6 + 0.8 * hash(px + c * 17.0));
 		if (score > best) { best = score; layer = kind_at(c0 + c).r; }
 	}
+	// The sea floor is all sand: mixed ground kinds there showed through the
+	// water as a grid of 1 m squares.
+	if (wpos.y < -0.25 - 0.3 * hash(px)) layer = 1.0;
 	vec3 ground = texture(ground_tex, vec3(px / 256.0, layer)).rgb;
 	vec3 col = ground;
 	// Seasons on temperate grass and earth (layer ids from IslandGen.G).
