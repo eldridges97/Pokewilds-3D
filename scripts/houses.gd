@@ -38,6 +38,7 @@ func _mat(path: String) -> StandardMaterial3D:
 	m.roughness = 1.0
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.texture_repeat = true
 	mats[path] = m
 	return m
 
@@ -91,12 +92,54 @@ func place(name: String, at: Vector3) -> bool:
 	cells[cell] = name
 	return true
 
+## A box whose art repeats once per metre across and every 1.2 m up
+## (BoxMesh squeezes one picture over all six faces, which looked stripy).
+## Sides are surface 0; top and bottom surface 1 (a plain dark cap, so
+## wall tops don't repeat the wall art).
+static var cap: StandardMaterial3D
+
+static func cube(size: Vector3) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var sides := SurfaceTool.new()
+	var tops := SurfaceTool.new()
+	sides.begin(Mesh.PRIMITIVE_TRIANGLES)
+	tops.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var h := size * 0.5
+	# normal, right, up for each face
+	for f in [[Vector3.BACK, Vector3.RIGHT, Vector3.UP], [Vector3.FORWARD, Vector3.LEFT, Vector3.UP],
+			[Vector3.RIGHT, Vector3.FORWARD, Vector3.UP], [Vector3.LEFT, Vector3.BACK, Vector3.UP],
+			[Vector3.UP, Vector3.RIGHT, Vector3.FORWARD], [Vector3.DOWN, Vector3.RIGHT, Vector3.BACK]]:
+		var n: Vector3 = f[0]
+		var r: Vector3 = f[1]
+		var u: Vector3 = f[2]
+		var c := n * h
+		var rw := absf(r.dot(size))
+		var uh := absf(u.dot(size))
+		var vs := 1.2 if absf(n.y) < 0.5 else 1.0
+		var pts := [c - r * rw * 0.5 - u * uh * 0.5, c + r * rw * 0.5 - u * uh * 0.5, c + r * rw * 0.5 + u * uh * 0.5, c - r * rw * 0.5 + u * uh * 0.5]
+		var uvs := [Vector2(0, uh / vs), Vector2(rw, uh / vs), Vector2(rw, 0), Vector2(0, 0)]
+		var st: SurfaceTool = sides if absf(n.y) < 0.5 else tops
+		for q in [0, 2, 1, 0, 3, 2]:
+			st.set_normal(n)
+			st.set_uv(uvs[q])
+			st.add_vertex(pts[q])
+	sides.commit(mesh)
+	tops.commit(mesh)
+	return mesh
+
+static func capped(mi: MeshInstance3D, m: Material, roof := false) -> void:
+	mi.material_override = null
+	mi.set_surface_override_material(0, m)
+	if cap == null:
+		cap = StandardMaterial3D.new()
+		cap.albedo_color = Color(0.2, 0.18, 0.22)
+		cap.roughness = 1.0
+	mi.set_surface_override_material(1, m if roof else cap)
+
 func _box(at: Vector3, size: Vector3, m: Material, parent: Node3D) -> void:
-	var b := BoxMesh.new()
-	b.size = size
 	var mi := MeshInstance3D.new()
-	mi.mesh = b
-	mi.material_override = m
+	mi.mesh = cube(size)
+	capped(mi, m, parent == roofs)
 	mi.position = at
 	parent.add_child(mi)
 

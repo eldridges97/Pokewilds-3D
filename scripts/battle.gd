@@ -19,6 +19,9 @@ var player_tex: TextureRect
 var enemy_bar: Label
 var player_bar: Label
 var buttons: GridContainer
+var ctx := {}             # boss: save key, art: species art, music
+var safari := {}          # no team: bait, rock and Safari Balls (source_safari_rules.gd)
+const Safari = preload("res://scripts/source_safari_rules.gd")
 
 func setup(m: Node) -> void:
 	main = m
@@ -64,12 +67,34 @@ func _label(at: Vector2) -> Label:
 	box.add_child(l)
 	return l
 
-func start(record: Dictionary, actor: MonActor) -> void:
+## Front art: the first frame when the sheet holds two stacked.
+static func front(species: String) -> Texture2D:
+	var t := PokemonData.texture(species, "front")
+	if t != null and t.get_height() >= t.get_width() * 2:
+		var a := AtlasTexture.new()
+		a.atlas = t
+		a.region = Rect2(0, 0, t.get_width(), t.get_width())
+		return a
+	return t
+
+func start(record: Dictionary, actor: MonActor, context := {}) -> void:
+	ctx = context
 	lead = main.party.lead()
+	safari = {}
 	if lead.is_empty():
-		if actor != null: actor.queue_free()
-		return
+		if not main.party.team.is_empty() or ctx.has("boss"):
+			if actor != null: actor.queue_free()
+			return
+		# No Pokémon at all: the old Safari-style encounter.
+		safari = Safari.begin(int(PokemonData.info(record.species).get("catch_rate", 45)))
 	active = true
+	if ctx.has("boss"):
+		record.max_hp = int(record.max_hp) * 3
+		record.hp = record.max_hp
+	var track := "wild_battle"
+	if record.species.begins_with("regi"): track = "regi_battle1" if record.species != "regigigas" else "gigas_battle1"
+	elif ctx.has("boss") or Features.Rare.HABITATS.has(record.species): track = "gsc-vs-legendary-beasts"
+	main.music.battle(String(ctx.get("music", track)))
 	wild = record
 	wild_actor = actor
 	if actor != null: actor.visible = false
@@ -78,9 +103,9 @@ func start(record: Dictionary, actor: MonActor) -> void:
 	turn = 1
 	main.player.process_mode = Node.PROCESS_MODE_DISABLED
 	box.visible = true
-	enemy_tex.texture = PokemonData.texture(wild.species, "front")
-	player_tex.texture = PokemonData.texture(lead.species, "back")
-	_say("A wild %s appeared!" % _name(wild))
+	enemy_tex.texture = front(String(ctx.get("art", wild.species)))
+	player_tex.texture = null if safari else PokemonData.texture(lead.species, "back")
+	_say(("%s attacks!" if ctx.has("boss") else "A wild %s appeared!") % (("MEGA " if ctx.has("art") else "") + _name(wild)))
 	_refresh()
 	_menu()
 
@@ -89,6 +114,9 @@ func _name(p: Dictionary) -> String:
 
 func _refresh() -> void:
 	enemy_bar.text = "%s  Lv%d\nHP %d/%d %s" % [_name(wild), wild.level, wild.hp, wild.max_hp, wild.status]
+	if safari:
+		player_bar.text = "Safari Balls %d" % int(main.survival.bag.get("SAFARI BALL", 0))
+		return
 	player_bar.text = "%s  Lv%d\nHP %d/%d %s" % [_name(lead), lead.level, lead.hp, lead.max_hp, lead.status]
 
 func _say(s: String) -> void:
@@ -96,10 +124,16 @@ func _say(s: String) -> void:
 
 func _menu() -> void:
 	for c in buttons.get_children(): c.queue_free()
+	if safari:
+		_button("Ball", _safari_ball)
+		_button("Bait", _safari_throw.bind(true))
+		_button("Rock", _safari_throw.bind(false))
+		_button("Run", _run)
+		return
 	for mv in lead.moves:
 		_button(String(mv).capitalize(), _fight.bind(mv))
 	_button("Bag", _bag)
-	_button("Run", _run)
+	if not ctx.has("boss"): _button("Run", _run)
 
 func _bag() -> void:
 	for c in buttons.get_children(): c.queue_free()
@@ -209,6 +243,43 @@ func _enemy_turn() -> void:
 	turn += 1
 	await _after()
 
+func _safari_throw(bait: bool) -> void:
+	busy = true
+	if bait: Safari.bait(safari, rng.randi_range(1, 5))
+	else: Safari.rock(safari, rng.randi_range(1, 5))
+	await _pause("You threw %s!" % ("some bait" if bait else "a rock"))
+	await _safari_turn()
+
+func _safari_ball() -> void:
+	var ball := "SAFARI BALL" if int(main.survival.bag.get("SAFARI BALL", 0)) > 0 else "POKE BALL"
+	if not main.survival.take(ball):
+		_say("No balls left! Craft some, or run.")
+		return
+	busy = true
+	await _pause("You threw a %s!" % ball.capitalize())
+	var shakes := Safari.catch_outcome(int(safari.rate), 0, rng.randi_range(0, 255))
+	if shakes < 0:
+		main.sfx("catch_fanfare")
+		main.menu.caught[PokemonData.canonical_species(wild.species)] = 1
+		wild["pokeball"] = ball
+		await _pause("Gotcha! %s was caught!" % _name(wild))
+		await _pause(main.party.add(wild))
+		_end(true)
+		return
+	await _pause(["It broke free!", "Aww! It appeared to be caught!", "Aargh! Almost had it!", "Shoot! It was so close too!"][clampi(shakes, 0, 3)])
+	await _safari_turn()
+
+func _safari_turn() -> void:
+	var mood := Safari.mood(safari)
+	if mood != "": await _pause("The wild %s is %s!" % [_name(wild), mood])
+	var speed := int((wild.get("stats", {}) as Dictionary).get("speed", 50))
+	if rng.randi_range(0, 255) < Safari.flee_threshold(speed, safari):
+		await _pause("The wild %s ran away!" % _name(wild))
+		_end(false)
+		return
+	busy = false
+	_menu()
+
 func _run() -> void:
 	busy = true
 	await _pause("Got away safely!")
@@ -219,7 +290,9 @@ func _run() -> void:
 		wild_actor = null
 	_end(false)
 
-func _end(_won: bool) -> void:
+func _end(won: bool) -> void:
+	if ctx.has("boss") and won: main.landmarks.beaten[ctx.boss] = true
+	main.music.battle("")
 	if wild_actor != null and is_instance_valid(wild_actor): wild_actor.queue_free()
 	wild_actor = null
 	box.visible = false

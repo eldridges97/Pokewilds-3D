@@ -20,7 +20,25 @@ var sea_plane: MeshInstance3D
 var tide_time := 0.0
 var sea_mat: ShaderMaterial
 var gen_ms := 0
-var seed_value := 0
+var seed_value := 0          # this island's seed
+var world_seed := 0          # the whole world's
+var world_x := 0             # which island of the world grid
+var world_y := 0
+var save: SaveGame
+var landmarks: Landmarks
+var music: Music
+## Background build of the island ahead: {wx, wy, gen, chunks, water, lava, ready}.
+var job := {}
+var job_task := -1
+var shown_region := ""
+var keep_waypoints := false
+var home_type := ""          # the first island's shape (a test can force it)
+var shot_started := false
+const GAP := 24.0            # open sea between neighbouring islands, metres
+const REGION_NAMES := ["Greenreach", "Emberfall", "Frostmark", "Sunscar", "Tidewild", "Mistvale", "Stonecrest",
+	"Duskmoor", "Coralrun", "Highpine", "Ashgrove", "Saltwind", "Thornfield", "Glimmerbay", "Wolfden", "Brightwater"]
+## Generation each region's own species come from (national dex ranges).
+const GEN_ENDS := [151, 251, 386, 493, 649, 721, 809, 905, 1025]
 var type_index := -1
 var zoom := 1.0
 var sun: DirectionalLight3D
@@ -114,19 +132,47 @@ func _ready() -> void:
 	minimap.texture = mini_atlas
 	var dot := ColorRect.new()
 	dot.color = Color(1, 0.25, 0.25)
-	dot.size = Vector2(8, 8)
-	dot.position = Vector2(86, 86)
+	dot.size = Vector2(14, 14)
+	dot.position = Vector2(83, 83)
+	var ring := ColorRect.new()
+	ring.color = Color.WHITE
+	ring.size = Vector2(20, 20)
+	ring.position = Vector2(80, 80)
+	minimap.add_child(ring)
 	minimap.add_child(dot)
 	ui_layer.add_child(minimap)
 	apply_options()
-	if OS.get_environment("PW3D_SHOT") == "": party.choose_starter(ui_layer)
-	else:
+	save = SaveGame.new()
+	save.main = self
+	add_child(save)
+	landmarks = Landmarks.new()
+	landmarks.main = self
+	add_child(landmarks)
+	music = Music.new()
+	music.main = self
+	add_child(music)
+	world_seed = int(Time.get_unix_time_from_system()) % 100000
+	var args := OS.get_cmdline_user_args()
+	var loaded := {}
+	if OS.get_environment("PW3D_SHOT") != "":
 		party.team.append(BattleEngine.make_pokemon("charmander", 8))
 		survival.bag["POKE BALL"] = 10
-	seed_value = int(Time.get_unix_time_from_system()) % 100000
-	var args := OS.get_cmdline_user_args()
-	if args.size() >= 1: seed_value = int(args[0])
-	_start(args[1] if args.size() >= 2 else "")
+	elif SaveGame.exists():
+		loaded = save.load_data()
+	if not loaded.is_empty():
+		save.restore(loaded)
+		_start("", loaded.pos)
+		return
+	if OS.get_environment("PW3D_SHOT") == "":
+		# As in the old build: you start with a Machop, a sleeping bag and an escape rope.
+		party.team.append(BattleEngine.make_pokemon("machop", 5))
+		menu.caught["machop"] = 1
+		survival.bag["SLEEPING BAG"] = 1
+		survival.bag["ESCAPE ROPE"] = 1
+		survival._show()
+	if args.size() >= 1: world_seed = int(args[0])
+	home_type = args[1] if args.size() >= 2 else ""
+	_start("")
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -145,14 +191,6 @@ func _build_ui() -> void:
 	status.add_theme_color_override("font_outline_color", Color.BLACK)
 	status.add_theme_constant_override("outline_size", 8)
 	layer.add_child(status)
-	var btn := Button.new()
-	btn.text = "New island"
-	btn.add_theme_font_size_override("font_size", 26)
-	btn.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	btn.position = Vector2(-620, 10)
-	btn.size = Vector2(185, 56)
-	btn.pressed.connect(func(): seed_value += 1; _start(""))
-	layer.add_child(btn)
 	# The old build's gamepad, above the menu (layer 4) so B and Start work there.
 	var pad_layer := CanvasLayer.new()
 	pad_layer.layer = 6
@@ -175,34 +213,113 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMagnifyGesture:
 		_set_zoom(zoom / event.factor)
 
-func _start(t: String) -> void:
+var arrive = null             # where to put the player once built (null: the spawn)
+
+func island_seed(wx: int, wy: int) -> int:
+	if wx == 0 and wy == 0: return world_seed
+	return absi(hash([world_seed, wx, wy])) % 1000000
+
+func region_of(wx: int, wy: int) -> Vector2i:
+	return Vector2i(floori(wx / 2.0), floori(wy / 2.0))
+
+func region_name() -> String:
+	var r := region_of(world_x, world_y)
+	return REGION_NAMES[absi(hash([world_seed, r.x, r.y])) % REGION_NAMES.size()]
+
+## Which generation's species are this region's own (1-9; home is 1).
+func region_gen() -> int:
+	var r := region_of(world_x, world_y)
+	if r == Vector2i.ZERO: return 1
+	return absi(hash([world_seed, r.x, r.y, 7])) % 9 + 1
+
+static func gen_of(species: String) -> int:
+	var dex := int(PokemonData.info(species).get("dex", 0))
+	for g in GEN_ENDS.size():
+		if dex <= GEN_ENDS[g]: return g + 1
+	return 9
+
+## Island shape by where it lies: cold to the north, hot to the south.
+func island_type(wx: int, wy: int) -> String:
+	if wx == 0 and wy == 0: return home_type
+	var r := RandomNumberGenerator.new()
+	r.seed = island_seed(wx, wy) + 3
+	var north := ["frozen", "fjordland", "frozen", "lakeland", "classic", "karst"]
+	var south := ["desert", "volcanic", "atoll", "hotspot", "caldera", "jungle", "desert"]
+	var mid := ["classic", "jungle", "lakeland", "archipelago", "isles", "twin", "arc", "barrier", "karst", "caldera"]
+	var list: Array = north if wy <= -2 else (south if wy >= 2 else mid)
+	if wy == -1 and r.randf() < 0.4: list = north
+	if wy == 1 and r.randf() < 0.4: list = south
+	return list[r.randi() % list.size()]
+
+func _start(t: String, at = null) -> void:
 	if task_id >= 0: return
-	if world_root != null: world_root.queue_free()
 	if cave != null: _leave_cave(false)
 	player.process_mode = Node.PROCESS_MODE_DISABLED
 	status.text = "Generating island..."
+	arrive = at
+	job = {}
+	_launch(world_x, world_y, t if t != "" else island_type(world_x, world_y))
+	task_id = job_task
+	job_task = -1
+
+## Generates an island on a worker thread into `job`.
+func _launch(wx: int, wy: int, t: String) -> void:
 	var start := Time.get_ticks_msec()
-	gen = IslandGen.new()
-	built_chunks.clear()
-	built_water.clear()
-	built_lava.clear()
-	var g := gen
-	var s := seed_value
-	task_id = WorkerThreadPool.add_task(func():
+	var j := {"wx": wx, "wy": wy, "gen": IslandGen.new(), "chunks": [], "water": [], "lava": [], "ready": false}
+	job = j
+	var s := island_seed(wx, wy)
+	job_task = WorkerThreadPool.add_task(func():
+		var g: IslandGen = j.gen
 		g.generate(s, t)
 		var n := IslandGen.SIZE / TerrainBuilder.CHUNK
 		for cj in n:
 			for ci in n:
-				built_chunks.append(TerrainBuilder.chunk_arrays(g, ci, cj))
-				built_water.append(TerrainBuilder.water_arrays(g, ci, cj))
-				built_lava.append(TerrainBuilder.water_arrays(g, ci, cj, true))
+				j.chunks.append(TerrainBuilder.chunk_arrays(g, ci, cj))
+				j.water.append(TerrainBuilder.water_arrays(g, ci, cj))
+				j.lava.append(TerrainBuilder.water_arrays(g, ci, cj, true))
 		gen_ms = Time.get_ticks_msec() - start)
+
+## Surfing near the edge builds the next island in the background; crossing
+## into the open sea between them swaps it in where you are.
+func _edge_check() -> void:
+	if gen == null or cave != null or task_id >= 0 or battle.active: return
+	var p := player.global_position
+	var s := float(IslandGen.SIZE)
+	var dir := Vector2i.ZERO
+	if p.x < 40.0: dir.x = -1
+	elif p.x > s - 41.0: dir.x = 1
+	if p.z < 40.0: dir.y = -1
+	elif p.z > s - 41.0: dir.y = 1
+	if dir.x != 0 and dir.y != 0:
+		if minf(p.x, s - p.x) < minf(p.z, s - p.z): dir.y = 0
+		else: dir.x = 0
+	if dir == Vector2i.ZERO or not player.surfing: return
+	var want := Vector2i(world_x + dir.x, world_y + dir.y)
+	if job.is_empty() or Vector2i(job.wx, job.wy) != want:
+		if job_task >= 0: return   # wait for the one running
+		_launch(want.x, want.y, island_type(want.x, want.y))
+		return
+	if job_task >= 0 and WorkerThreadPool.is_task_completed(job_task):
+		WorkerThreadPool.wait_for_task_completion(job_task)
+		job_task = -1
+		job.ready = true
+	var crossed := p.x < -GAP * 0.5 or p.x > s - 1.0 + GAP * 0.5 or p.z < -GAP * 0.5 or p.z > s - 1.0 + GAP * 0.5
+	if crossed and job.ready:
+		save.save()
+		var shift := -Vector3(dir.x, 0, dir.y) * (s - 1.0 + GAP)
+		world_x = want.x
+		world_y = want.y
+		arrive = p + shift
+		camera.global_position += shift
+		_build_world()
 
 func _process(delta: float) -> void:
 	if task_id >= 0 and WorkerThreadPool.is_task_completed(task_id):
 		WorkerThreadPool.wait_for_task_completion(task_id)
 		task_id = -1
+		job.ready = true
 		_build_world()
+	_edge_check()
 	player.stick = pad.value
 	player.pad_run = pad.run
 	_cave_check(delta)
@@ -218,13 +335,21 @@ func _process(delta: float) -> void:
 		camera.global_position = camera.global_position.lerp(target, minf(1.0, delta * 8.0))
 		camera.look_at(camera.global_position - off + Vector3(0, 0.6, 0))
 		sun.directional_shadow_max_distance = 45.0 * maxf(1.0, zoom)
-	info.text = ("%d fps   " % Engine.get_frames_per_second() if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s island %d   %s%s" % [gen.type if gen else "", seed_value, clock.label(), "   cave" if cave != null else ""]
+	info.text = ("%d fps   " % Engine.get_frames_per_second() if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s   %s%s" % [region_name(), clock.label(), "   cave" if cave != null else ""]
 	if map_tex != null and minimap.visible:
 		var pp := player.global_position if cave == null else cave_door
 		mini_atlas.region = Rect2(pp.x - 24, pp.z - 24, 48, 48)
 
 func _build_world() -> void:
 	var t0 := Time.get_ticks_msec()
+	gen = job.gen
+	seed_value = island_seed(job.wx, job.wy)
+	built_chunks = job.chunks
+	built_water = job.water
+	built_lava = job.lava
+	job = {}
+	if world_root != null: world_root.queue_free()
+	features.reset()
 	world_root = Node3D.new()
 	add_child(world_root)
 	var mat := ShaderMaterial.new()
@@ -299,8 +424,10 @@ func _build_world() -> void:
 	clock.island(gen)
 	map_tex = MapView.build(gen)
 	mini_atlas.atlas = map_tex
-	waypoints.clear()
+	if not keep_waypoints: waypoints.clear()
+	keep_waypoints = false
 	survival.reset_world(world_root)
+	landmarks.build(gen, world_root)
 	survival.again.visible = false
 	wild.reset(world_root)
 	party.changed()
@@ -309,17 +436,27 @@ func _build_world() -> void:
 	for c in gen.caves: mouths.append(Vector3(c.x + 0.5, gen.heights[c.y * IslandGen.SIZE + c.x], c.y + 0.1))
 	if not mouths.is_empty(): Flora._batch(world_root, "cave:cave_mouth1", mouths, RandomNumberGenerator.new())
 	print("Caves %d" % mouths.size())
+	save.replay()
 	var sp := gen.spawn
 	if OS.get_environment("PW3D_AT") != "":
 		var at := OS.get_environment("PW3D_AT").split(",")
 		sp = Vector2(float(at[0]), float(at[1]))
-	player.global_position = Vector3(sp.x, gen.height_at(sp.x, sp.y) + 0.3, sp.y)
+	if arrive != null:
+		var a: Vector3 = arrive
+		player.global_position = Vector3(a.x, maxf(gen.height_at(a.x, a.z), 0.0) + 0.3, a.z)
+	else:
+		player.global_position = Vector3(sp.x, gen.height_at(sp.x, sp.y) + 0.3, sp.y)
+		camera.global_position = player.global_position + CAM_OFFSET * zoom
+	arrive = null
 	player.velocity = Vector3.ZERO
-	camera.global_position = player.global_position + CAM_OFFSET
+	if region_name() != shown_region:
+		if shown_region != "": survival.toast("Welcome to %s!" % region_name())
+		shown_region = region_name()
 	player.process_mode = Node.PROCESS_MODE_INHERIT
 	status.text = ""
 	print("Island %s seed %d: gen %d ms, build %d ms" % [gen.type, seed_value, gen_ms, Time.get_ticks_msec() - t0])
-	if OS.get_environment("PW3D_SHOT") != "":
+	if OS.get_environment("PW3D_SHOT") != "" and not shot_started:
+		shot_started = true
 		_shot_run()
 
 var _layers: Texture2DArray
@@ -453,6 +590,64 @@ func _shot_run() -> void:
 		get_viewport().get_texture().get_image().save_png(prefix + "_pad.png")
 		tch.call(0, sr.get_center(), false)
 		print("TEST pad moved x ", snappedf(player.global_position.x - from.x, 0.1), " zoom ", z0, "->", zoom, " stick ", pad.value)
+		# Landmarks, bosses, Unown, Safari.
+		print("TEST sites ", gen.sites, " region ", region_name(), " gen ", region_gen())
+		var shoot := func(name: String, at: Vector3):
+			player.global_position = at
+			camera.global_position = at + CAM_OFFSET * zoom
+			for f in 30: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_" + name + ".png")
+		if gen.sites.has("mansion"):
+			await shoot.call("mansion_out", Vector3(gen.sites.mansion.x + 0.5, gen.height_at(gen.sites.mansion.x, gen.sites.mansion.y) + 0.3, gen.sites.mansion.y + 9.0))
+			await shoot.call("mansion_in", landmarks.statue + Vector3(0, 0.3, 1.2))
+			clock.time = 0.9
+			landmarks.act(Vector3.ZERO)
+			for f in 30: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_boss.png")
+			print("TEST boss ", battle.active, " ", battle.ctx, " hp ", battle.wild.get("max_hp", 0), " music ", music.target)
+			if battle.active: battle._end(true)
+			clock.time = 0.3
+		if gen.sites.has("ruins"):
+			await shoot.call("ruins", landmarks.portal + Vector3(0, 0.3, 0.5))
+			landmarks.act(Vector3.ZERO)
+			print("TEST unown ", battle.active, " ", battle.wild.get("species", ""))
+			if battle.active: battle._end(false)
+		var keep: Array = party.team
+		party.team = []
+		battle.start(BattleEngine.make_pokemon("pidgey", 4), null)
+		print("TEST safari ", battle.active, " ", battle.safari)
+		await battle._safari_throw(true)
+		print("TEST safari after bait ", battle.text.text, " active ", battle.active)
+		if battle.active: battle._end(false)
+		party.team = keep
+		# Save, island swap west and back, replay of a gathered object.
+		player.global_position = Vector3(gen.spawn.x, gen.height_at(gen.spawn.x, gen.spawn.y) + 0.3, gen.spawn.y)
+		var before := Flora.objects.size()
+		Flora.take(Flora.objects[0][1], 0.05)
+		save.log_event(["take", Flora.last_pos])
+		var hops := [[Vector2i(-1, 0), Vector3(-6, 0, 160), Vector3(-14, 0, 160)], [Vector2i(0, 0), Vector3(IslandGen.SIZE + 5, 0, 160), Vector3(IslandGen.SIZE + 13, 0, 160)]]
+		for h in hops:
+			player.can_surf = true
+			player.surfing = true
+			player.global_position = h[1]
+			var t0 := Time.get_ticks_msec()
+			while job_task < 0 and Time.get_ticks_msec() - t0 < 3000: await get_tree().process_frame
+			while job_task >= 0 and Time.get_ticks_msec() - t0 < 20000: await get_tree().process_frame
+			player.global_position = h[2]
+			player.surfing = true
+			for f in 30:
+				await get_tree().process_frame
+				if Vector2i(world_x, world_y) == h[0]: break
+			print("TEST hop to ", Vector2i(world_x, world_y), " want ", h[0], " type ", gen.type, " at ", player.global_position.round(), " region ", region_name(), " ", Time.get_ticks_msec() - t0, " ms")
+			for f in 20: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_hop%d.png" % h[0].x)
+		print("TEST replay objects ", before, " -> ", Flora.objects.size(), " (want ", before - 1, ")")
+		OS.set_environment("PW3D_SHOT", "")
+		save.save()
+		OS.set_environment("PW3D_SHOT", prefix)
+		var back := save.load_data()
+		print("TEST save ", not back.is_empty(), " team ", back.get("team", []).size(), " islands ", back.get("islands", {}).keys())
+		SaveGame.wipe()
 		# Gather: stand by the nearest few objects and act on them.
 		var got := 0
 		for n in 12:

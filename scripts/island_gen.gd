@@ -48,7 +48,8 @@ var fine_colors := PackedColorArray()
 var fine_water := PackedFloat32Array()  # inland water surface or NO_WATER
 var fine_lava := PackedByteArray()      # 1 where that surface is lava
 var spawn := Vector2.ZERO
-var caves: Array[Vector2i] = []   # cave mouths: open cell at the foot of a cliff
+var caves: Array[Vector2i] = []
+var sites := {}                   # landmark name -> centre cell   # cave mouths: open cell at the foot of a cliff
 var lake_count := 0
 var river_count := 0
 # Landmass plan (relative to the grid centre, metres).
@@ -95,6 +96,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	_fine()
 	_pick_spawn()
 	_caves()
+	_sites()
 
 # --- Landmass plans -------------------------------------------------------
 
@@ -663,10 +665,17 @@ func _caves() -> void:
 			var need := LEVEL_H * 0.9
 			if heights[k - 2 * SIZE] - h < need or heights[k - 2 * SIZE + 1] - h < need or heights[k - 2 * SIZE - 1] - h < need or heights[k - 3 * SIZE] - h < need: continue
 			picks.append(Vector2i(i, j))
-	picks.shuffle()
-	# Rocky ground first.
+	# Shuffle with this island's own rng (Array.shuffle() used the global one,
+	# so caves moved every time the island was built), rocky ground first.
+	for n in range(picks.size() - 1, 0, -1):
+		var m := rng.randi_range(0, n)
+		var t = picks[n]
+		picks[n] = picks[m]
+		picks[m] = t
 	var rocky := [G.FLOOR, G.ALPINE, G.SNOW, G.VOLCANO, G.ASH, G.BADLANDS, G.DIRT, G.TAIGA]
-	picks.sort_custom(func(a, b): return int(ground_id[a.y * SIZE + a.x] in rocky) > int(ground_id[b.y * SIZE + b.x] in rocky))
+	var first := picks.filter(func(a): return ground_id[a.y * SIZE + a.x] in rocky)
+	first.append_array(picks.filter(func(a): return not ground_id[a.y * SIZE + a.x] in rocky))
+	picks = first
 	for p in picks:
 		var ok := true
 		for c in caves:
@@ -677,7 +686,37 @@ func _caves() -> void:
 func near_cave(i: int, j: int) -> bool:
 	for c in caves:
 		if absi(c.x - i) <= 2 and absi(c.y - j) <= 2: return true
+	for s in sites:
+		if absi(sites[s].x - i) <= 7 and absi(sites[s].y - j) <= 6: return true
 	return false
+
+## Flat open ground for the landmarks: the haunted mansion (about one island
+## in three, never on the first one) and Unown ruins (one in two).
+func _sites() -> void:
+	var picks := []
+	if rng.randf() < 0.4: picks.append(["mansion", 6, 5])
+	if rng.randf() < 0.5: picks.append(["ruins", 4, 4])
+	for p in picks:
+		var found: Array[Vector2i] = []
+		for j in range(12, SIZE - 12, 3):
+			for i in range(12, SIZE - 12, 3):
+				var k := j * SIZE + i
+				if levels[k] < 0.35 or water_kind[k] != 0 or Vector2(i, j).distance_to(spawn) < 45.0: continue
+				var ok := true
+				for dj in range(-p[2] - 1, p[2] + 2):
+					for di in range(-p[1] - 1, p[1] + 2):
+						var q := k + dj * SIZE + di
+						if absf(heights[q] - heights[k]) > 0.25 or water_kind[q] != 0:
+							ok = false
+							break
+					if not ok: break
+				if not ok: continue
+				for c in caves:
+					if Vector2(c).distance_to(Vector2(i, j)) < 14.0: ok = false
+				for s in sites:
+					if Vector2(sites[s]).distance_to(Vector2(i, j)) < 30.0: ok = false
+				if ok: found.append(Vector2i(i, j))
+		if not found.is_empty(): sites[p[0]] = found[rng.randi() % found.size()]
 
 func _pick_spawn() -> void:
 	var best := INF
@@ -717,7 +756,10 @@ func height_at(x: float, z: float) -> float:
 
 ## Depth of water at a point (0 on dry ground; deep beyond the map).
 func water_depth(x: float, z: float) -> float:
-	if x < 0 or z < 0 or x > SIZE - 1 or z > SIZE - 1: return 99.0
+	# Past the edge the open sea goes on (to the next island).
+	if x < 0 or z < 0 or x > SIZE - 1 or z > SIZE - 1:
+		var e := clampi(int(round(z)), 0, SIZE - 1) * SIZE + clampi(int(round(x)), 0, SIZE - 1)
+		return maxf(0.0, tide - heights[e]) if water_kind[e] == 1 else 0.0
 	var k := clampi(int(round(z)), 0, SIZE - 1) * SIZE + clampi(int(round(x)), 0, SIZE - 1)
 	if water_kind[k] == 0: return 0.0
 	if water_kind[k] == 4: return 99.0   # lava

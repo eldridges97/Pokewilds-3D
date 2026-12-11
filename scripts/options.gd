@@ -4,7 +4,7 @@ extends RefCounted
 ## (settings only, not a save game).
 
 const PATH := "user://options3d.cfg"
-const DEFAULTS := {"sound": 100, "cries": 100, "minimap": true, "fps_counter": false, "auto_run": false,
+const DEFAULTS := {"sound": 100, "music": 100, "cries": 100, "minimap": true, "fps_counter": false, "auto_run": false,
 	"map_waypoint": true, "weather_events": true, "shiny_sparkles": true, "game_speed": 1.0, "zoom": 1.0}
 const GAME_SPEEDS := [1.0, 1.5, 2.0, 3.0, 4.0]
 static var values := {}

@@ -187,6 +187,8 @@ static func grow_tree(parent: Node3D, p: Vector3, name: String) -> void:
 	shapes[p] = cs
 
 ## Removes the object nearest to p (within reach); returns its name or "".
+static var last_pos := Vector3.ZERO   # where take() found its object
+
 static func take(p: Vector3, reach: float) -> String:
 	var best := -1
 	var bd := reach
@@ -204,4 +206,5 @@ static func take(p: Vector3, reach: float) -> String:
 		shapes[o[1]].queue_free()
 		shapes.erase(o[1])
 	objects.remove_at(best)
+	last_pos = o[1]
 	return o[0]

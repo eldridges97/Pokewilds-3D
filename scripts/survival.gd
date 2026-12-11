@@ -86,6 +86,7 @@ func act() -> void:
 		toast("Your team rested by the fire.")
 		return
 	var f := _front()
+	if main.landmarks.act(f): return
 	# Fishing: face deep enough water with a rod.
 	if main.cave == null and main.gen.water_depth(f.x, f.z) > 0.4 and main.gen.water_depth(f.x, f.z) < 90.0:
 		var rod := ""
@@ -104,6 +105,7 @@ func act() -> void:
 	if mode == "DIG" and main.features.dig(f): return
 	var got: String = Flora.take(f, 1.3)
 	if got == "": return
+	if main.cave == null: main.save.log_event(["take", Flora.last_pos])
 	main.sfx("cut1")
 	if got.contains("tree") or got.contains("palm") or got.begins_with("bamboo") or got.contains("stump"):
 		give("LOG", 1 if got.begins_with("bamboo") or got.contains("stump") else 2)
@@ -175,20 +177,28 @@ func craft(r: Dictionary) -> void:
 			for k in r.cost: give(k, r.cost[k])
 			toast("Something is in the way.")
 			return
+		main.save.log_event(["house", r.name, _front()])
 		toast("Built %s." % String(r.get("display_name", r.name)).capitalize())
 		again.text = "Build %s again" % String(r.get("display_name", r.name)).capitalize()
 		for c in again.pressed.get_connections(): again.pressed.disconnect(c.callable)
 		again.pressed.connect(func(): craft(r))
 		again.visible = true
 	elif BUILD_ART.has(r.name) and r in CraftingData.build_recipes():
-		_place(r)
+		main.save.log_event(["place", r.name, _place(r)])
 		toast("Built a %s." % r.name.capitalize())
 	else:
 		give(r.name)
 		toast("Made a %s." % r.name.capitalize())
 
-func _place(r: Dictionary) -> void:
-	var p := _front()
+## A saved build put back where it stood.
+func place_named(name: String, at: Vector3) -> void:
+	for r in CraftingData.build_recipes():
+		if r.name == name:
+			_place(r, at)
+			return
+
+func _place(r: Dictionary, at = null) -> Vector3:
+	var p: Vector3 = _front() if at == null else at
 	p.y = main.ground_y(p.x, p.z)
 	var tex: Texture2D = load("res://assets/build/%s.png" % BUILD_ART[r.name])
 	var quad := QuadMesh.new()
@@ -219,6 +229,7 @@ func _place(r: Dictionary) -> void:
 		body.position = p + Vector3(0, 0.6, 0)
 		body.add_child(cs)
 		placed.add_child(body)
+	return p
 
 ## Team Pokémon bring materials now and then (pokemon_ecology.gd yields;
 ## Dark types only at night).

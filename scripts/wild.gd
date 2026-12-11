@@ -73,6 +73,9 @@ func _spawn(p: Vector3) -> void:
 			if absf(x - Cave.ORIGIN.x - Cave.W * 0.5) > Cave.W * 0.5 or absf(z - Cave.ORIGIN.z - Cave.H * 0.5) > Cave.H * 0.5: continue
 			if main.cave.blocked(x, z): continue
 			route = "cave_deep1" if z < Cave.ORIGIN.z + Cave.H * 0.4 else "cave_rock1"
+		elif main.landmarks.area(Vector3(x, 0, z)) != "":
+			route = "pkmnmansion1" if main.landmarks.area(Vector3(x, 0, z)) == "mansion" else "ruins1_inner"
+			if route == "pkmnmansion1" and main.clock.is_night(): route = "graveyard_haunted1"
 		else:
 			var k := int(z) * IslandGen.SIZE + int(x)
 			var g: int = main.gen.ground_id[k]
@@ -84,6 +87,10 @@ func _spawn(p: Vector3) -> void:
 		var night: bool = main.clock.is_night()
 		pool = pool.filter(func(s): return PokemonData.texture(s) != null and not (night and s in SourceRouteData.DAY_POKEMON) and not (not night and s in SourceRouteData.NIGHT_POKEMON))
 		if pool.is_empty(): continue
+		# Each region favours its own generation's species.
+		var gen_no: int = main.region_gen()
+		var local := pool.filter(func(s): return main.gen_of(s) == gen_no)
+		if local.size() >= 2 and rng.randf() < 0.6: pool = local
 		var species: String = pool[rng.randi() % pool.size()]
 		var level := clampi(3 + int(main.ground_y(x, z) * 1.2) + rng.randi_range(-1, 3), 2, 40)
 		var legend: String = main.features.legend_for(x, z)

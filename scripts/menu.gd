@@ -19,6 +19,7 @@ const FIELD_ORDER := ["SURF", "RIDE", "FLY", "FLASH", "CUT", "SMASH", "HEADBUTT"
 
 var main: Node
 var is_open := false
+var wipe_armed := false
 var root: Control
 var tabs: TabContainer
 var pending_item := ""      # item waiting for a Pokémon to use it on
@@ -142,6 +143,18 @@ func _bag() -> void:
 		if Features.FOSSILS.has(item): btns.append(["Revive", func(): main.features.revive(item); refresh()])
 		if item.ends_with(" APRICORN") or item == "MIRACLE SEED":
 			btns.append(["Plant", func(): toggle(); main.features.plant(item, main.survival._front())])
+		if item == "SLEEPING BAG":
+			btns.append(["Sleep", func():
+				toggle()
+				main.party.heal_all()
+				if main.clock.is_night(): main.clock.time = floorf(main.clock.time + 0.25) + 0.27
+				main.survival.toast("You slept. Your team is rested.")])
+		if item == "ESCAPE ROPE":
+			btns.append(["Use", func():
+				main.survival.take(item)
+				toggle()
+				main.blackout()
+				main.survival.toast("You found your way back to the shore.")])
 		if usable: btns.append(["Use", func():
 			if item in ["REPEL", "MAX REPEL"]:
 				main.survival.take(item)
@@ -247,22 +260,22 @@ func _map() -> void:
 	var mark := func(at: Vector2, c: Color, text: String) -> void:
 		var l := Label.new()
 		l.text = text
-		l.add_theme_font_size_override("font_size", 22)
+		l.add_theme_font_size_override("font_size", 34 if text == "▲" else 22)
 		l.add_theme_color_override("font_color", c)
 		l.add_theme_color_override("font_outline_color", Color.BLACK)
-		l.add_theme_constant_override("outline_size", 5)
-		l.position = at * scale - Vector2(7, 15)
+		l.add_theme_constant_override("outline_size", 10 if text == "▲" else 5)
+		l.position = at * scale - (Vector2(12, 22) if text == "▲" else Vector2(7, 15))
 		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		t.add_child(l)
 	var p: Vector3 = main.player.global_position if main.cave == null else main.cave_door
-	mark.call(Vector2(p.x, p.z), Color(1, 0.3, 0.3), "●")
+	mark.call(Vector2(p.x, p.z), Color(1, 0.15, 0.15), "▲")
 	for w in main.waypoints: mark.call(w[1], Color(1, 0.95, 0.4), w[0])
 	t.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and Options.get_value("map_waypoint"):
 			var letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 			main.waypoints.append([letters[main.waypoints.size() % 26], e.position / scale])
 			refresh())
-	_row(b, "Tap the map to set a marker. ● is you, dark dots are caves.")
+	_row(b, "%s — island %d, %d. The red ▲ is you, dark dots are caves. Tap to set a marker. Surf past the edge to reach the next island." % [main.region_name(), main.world_x, main.world_y])
 	for n in main.waypoints.size():
 		var w: Array = main.waypoints[n]
 		_row(b, "Marker %s  (%d, %d)" % [w[0], w[1].x, w[1].y], [["Delete", func(): main.waypoints.remove_at(n); refresh()]])
@@ -272,7 +285,7 @@ func _options() -> void:
 	_clear(b)
 	var toggle := func(key: String, label: String) -> void:
 		_row(b, label, [["On" if Options.get_value(key) else "Off", func(): Options.set_value(key, not Options.get_value(key)); main.apply_options(); refresh()]])
-	for vol in [["sound", "Sound volume"], ["cries", "Cry volume"]]:
+	for vol in [["sound", "Sound volume"], ["music", "Music volume"], ["cries", "Cry volume"]]:
 		var k: String = vol[0]
 		_row(b, "%s: %d%%" % [vol[1], Options.get_value(k)], [["-", func(): Options.set_value(k, maxi(0, int(Options.get_value(k)) - 10)); main.apply_options(); refresh()],
 			["+", func(): Options.set_value(k, mini(100, int(Options.get_value(k)) + 10)); main.apply_options(); refresh()]])
@@ -287,6 +300,15 @@ func _options() -> void:
 		var i := Options.GAME_SPEEDS.find(speed)
 		Options.set_value("game_speed", Options.GAME_SPEEDS[(i + 1) % Options.GAME_SPEEDS.size()])
 		main.apply_options(); refresh()]])
+	_row(b, "Game saves by itself every 30 seconds.", [["Save now", func(): main.save.save(); main.survival.toast("Saved.")]])
+	_row(b, "Start a new world (deletes this save)." if not wipe_armed else "Tap again to delete your save and start over.",
+		[["New world" if not wipe_armed else "Yes, delete", func():
+			if wipe_armed:
+				SaveGame.wipe()
+				main.get_tree().reload_current_scene()
+			else:
+				wipe_armed = true
+				refresh()]])
 
 func _dex() -> void:
 	var b := _box(4)

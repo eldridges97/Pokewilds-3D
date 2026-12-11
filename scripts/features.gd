@@ -169,6 +169,21 @@ func headbutt(at: Vector3) -> bool:
 func plant(item: String, at: Vector3) -> bool:
 	if main.cave != null or not main.survival.take(item): return false
 	at.y = main.ground_y(at.x, at.z)
+	sapling(at, main.clock.time + 1.0)
+	main.save.log_event(["plant", at, main.clock.time + 1.0])
+	main.survival.toast("Planted. It will grow in a day.")
+	return true
+
+## Forget the last island's saplings and stalker.
+func reset() -> void:
+	saplings.clear()
+	if stalker != null and is_instance_valid(stalker): stalker.queue_free()
+	stalker = null
+
+func sapling(at: Vector3, grows: float) -> void:
+	if main.clock.time >= grows:
+		Flora.grow_tree(main.world_root, at, "tree_oak1")
+		return
 	var t: Texture2D = load("res://assets/build/tree_planted.png")
 	var quad := QuadMesh.new()
 	quad.size = Vector2(1.5, 1.5)
@@ -181,9 +196,7 @@ func plant(item: String, at: Vector3) -> bool:
 	mi.material_override = m
 	mi.position = at
 	main.world_root.add_child(mi)
-	saplings.append([mi, at, main.clock.time + 1.0])
-	main.survival.toast("Planted. It will grow in a day.")
-	return true
+	saplings.append([mi, at, grows])
 
 ## The Regi pedestal: offer 47 of a material and a Spell Tag (REGI_RECIPES).
 func pedestal_recipes() -> Array:
