@@ -87,7 +87,7 @@ func _ready() -> void:
 	sea_plane = water
 	if OS.get_environment("PW3D_NOSEA") != "": water.visible = false
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(2000, 2000)
+	plane.size = Vector2(5000, 5000)
 	water.mesh = plane
 	sea_mat = ShaderMaterial.new()
 	sea_mat.shader = load("res://shaders/water.gdshader")
@@ -277,16 +277,25 @@ func _launch(wx: int, wy: int, t: String) -> void:
 ## Surfing near the edge builds the next island in the background; crossing
 ## into the open sea between them swaps it in where you are.
 func _edge_check() -> void:
-	if gen == null or cave != null or task_id >= 0 or battle.active: return
+	if gen == null or cave != null: return
 	var p := player.global_position
 	var s := float(IslandGen.SIZE)
+	# Never past the crossing line: wait there until the next island is ready
+	# (fast flying used to outrun it and leave the map).
+	var lim := GAP * 0.5 + 0.5
+	var held := Vector3(clampf(p.x, -lim, s - 1.0 + lim), p.y, clampf(p.z, -lim, s - 1.0 + lim))
+	if held != p:
+		player.global_position = held
+		p = held
+	if task_id >= 0 or battle.active: return
 	var dir := Vector2i.ZERO
 	if p.x < 40.0: dir.x = -1
 	elif p.x > s - 41.0: dir.x = 1
 	if p.z < 40.0: dir.y = -1
 	elif p.z > s - 41.0: dir.y = 1
+	# At a corner go the way you are furthest out.
 	if dir.x != 0 and dir.y != 0:
-		if minf(p.x, s - p.x) < minf(p.z, s - p.z): dir.y = 0
+		if minf(p.x, s - 1.0 - p.x) < minf(p.z, s - 1.0 - p.z): dir.y = 0
 		else: dir.x = 0
 	if dir == Vector2i.ZERO or not (player.surfing or player.flying): return
 	var want := Vector2i(world_x + dir.x, world_y + dir.y)
@@ -298,7 +307,7 @@ func _edge_check() -> void:
 		WorkerThreadPool.wait_for_task_completion(job_task)
 		job_task = -1
 		job.ready = true
-	var crossed := p.x < -GAP * 0.5 or p.x > s - 1.0 + GAP * 0.5 or p.z < -GAP * 0.5 or p.z > s - 1.0 + GAP * 0.5
+	var crossed := (dir.x < 0 and p.x < -GAP * 0.5) or (dir.x > 0 and p.x > s - 1.0 + GAP * 0.5) 		or (dir.y < 0 and p.z < -GAP * 0.5) or (dir.y > 0 and p.z > s - 1.0 + GAP * 0.5)
 	if crossed and job.ready:
 		save.save()
 		var shift := -Vector3(dir.x, 0, dir.y) * (s - 1.0 + GAP)

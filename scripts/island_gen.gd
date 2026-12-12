@@ -4,10 +4,12 @@ extends RefCounted
 ## sample. No tiles. Island types, shapes and climate follow the old 2D
 ## generator (island_noise_generator.gd); terraces, lakes and rivers are new.
 
-const SIZE := 512          # samples per side, 1 m apart
+const SIZE := 768          # samples per side, 1 m apart
+const W := SIZE / 512.0    # island size against the first 512 m islands
+const FEAT := 3.0          # lakes and rivers against the first islands
 const LEVEL_H := 2.0       # metres per terrace level
 const CLIFF_W := 0.5       # horizontal width of a cliff face, metres
-const LEVELS := 5.0        # raw height 1.0 = this many levels
+const LEVELS := 15.0       # raw height 1.0 = this many levels
 const SHORE_Y := 0.35      # flat lowland height above the sea
 const FINE := 2            # render samples per metre
 const FS := (SIZE - 1) * FINE + 1
@@ -332,8 +334,8 @@ func _lower(k: int, y: float) -> void:
 ## Lakes sit in a terrace: the water is a little below the rim, the bed
 ## deepens towards the middle.
 func _lakes() -> void:
-	var want: int = LAKES.get(type, 0)
-	var lake_noise := _noise(8, 1.0 / 9.0, 2)
+	var want: int = int(round(LAKES.get(type, 0) * W))
+	var lake_noise := _noise(8, 1.0 / (9.0 * FEAT), 2)
 	var seeds: Array[Vector2i] = []
 	var tries := 0
 	while seeds.size() < want and tries < 600:
@@ -345,10 +347,10 @@ func _lakes() -> void:
 			continue
 		var far := true
 		for s in seeds:
-			if Vector2(s).distance_to(Vector2(c)) < 45.0: far = false
+			if Vector2(s).distance_to(Vector2(c)) < (45.0 + 40.0 * FEAT) * W * 0.5: far = false
 		if not far: continue
 		# The whole basin must stay on this terrace and away from the sea.
-		var r := rng.randf_range(6.0, 12.0) * (1.3 if type == "lakeland" else 1.0)
+		var r := rng.randf_range(6.0, 12.0) * FEAT * (1.3 if type == "lakeland" else 1.0)
 		var f := floorf(lv)
 		var ok := true
 		for a in 16:
@@ -399,7 +401,7 @@ func _lava() -> void:
 				if heights[j * SIZE + i] > heights[peak.y * SIZE + peak.x]: peak = Vector2i(i, j)
 		var top := heights[peak.y * SIZE + peak.x]
 		if top < LEVEL_H * 2.0: continue
-		var r := clampf(radii[c] * 0.12, 4.0, 9.0)
+		var r := clampf(radii[c] * 0.12, 4.0 * W, 9.0 * W)
 		# The lava sits below the lowest point of the rim round the pool, so
 		# it lies in a crater instead of standing above the slope.
 		var rim := top
@@ -425,7 +427,7 @@ func _lava() -> void:
 ## Rivers run downhill from the high ground to a lake or the sea, cutting a
 ## channel; where they drop off a terrace, the water pours down the face.
 func _rivers() -> void:
-	var want: int = RIVERS.get(type, 1)
+	var want: int = int(round(RIVERS.get(type, 1) * W))
 	var meander := _noise(9, 1.0 / 18.0, 1)
 	var sources: Array[Vector2] = []
 	var tries := 0
@@ -436,7 +438,7 @@ func _rivers() -> void:
 		if levels[k] < LEVELS * 0.45 or water_kind[k] != 0: continue
 		var far := true
 		for s in sources:
-			if s.distance_to(c) < 50.0: far = false
+			if s.distance_to(c) < 50.0 * FEAT: far = false
 		if not far: continue
 		var path := _trace(c, meander)
 		if path.is_empty(): continue
@@ -456,7 +458,7 @@ func _trace(start: Vector2, meander: FastNoiseLite) -> PackedVector2Array:
 	var path := PackedVector2Array()
 	var p := start
 	var dir := Vector2.ZERO
-	for step in 600:
+	for step in int(600 * W):
 		path.append(p)
 		var k := int(p.y) * SIZE + int(p.x)
 		if levels[k] < 0.0 or water_kind[k] == 2:
@@ -484,7 +486,7 @@ func _cut_river(path: PackedVector2Array) -> void:
 		# The water never runs uphill: where the ground rises the channel cuts
 		# deeper instead.
 		surface = minf(surface, _sample(heights, p) - 0.15)
-		var w := minf(1.4 + n * 0.012, 3.5)
+		var w := minf(1.6 + n * 0.02, 3.5 * FEAT)
 		for j in range(int(p.y - w) - 1, int(p.y + w) + 2):
 			for i in range(int(p.x - w) - 1, int(p.x + w) + 2):
 				var d := Vector2(i, j).distance_to(p)
