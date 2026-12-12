@@ -50,13 +50,19 @@ void fragment() {
 	// The sea floor is all sand: mixed ground kinds there showed through the
 	// water as a grid of 1 m squares.
 	if (wpos.y < -0.25 - 0.3 * hash(px)) layer = 1.0;
-	// Break the 16 m repeat of the ground art: blotches (about 12 m) show it
-	// as is, swapped on its diagonal, or mirrored, each shifted, with a
-	// pixel dither where they meet.
-	float sel = vnoise(px / 190.0) * 0.7 + vnoise(px / 83.0 + 5.3) * 0.3 + (hash(px * 0.37) - 0.5) * 0.06;
+	// Break the repeat of the ground art (its 128 px tile is 8 m): blotches
+	// a few metres across each show it turned or mirrored and shifted, eight
+	// ways, dithered where they meet, so no lattice shows.
+	float sel = vnoise(px / 70.0) * 0.6 + vnoise(px / 29.0 + 5.3) * 0.4 + (hash(px * 0.37) - 0.5) * 0.08;
+	int v = int(clamp(floor(sel * 12.0 - 2.0), 0.0, 7.0));
 	vec2 q = px;
-	if (sel > 0.62) q = vec2(px.y, px.x) + vec2(97.0, 53.0);
-	else if (sel < 0.40) q = vec2(-px.x, px.y) + vec2(31.0, 170.0);
+	if (v == 1) q = vec2(px.y, -px.x) + vec2(41.0, 7.0);
+	else if (v == 2) q = vec2(-px.x, -px.y) + vec2(90.0, 61.0);
+	else if (v == 3) q = vec2(-px.y, px.x) + vec2(13.0, 101.0);
+	else if (v == 4) q = vec2(-px.x, px.y) + vec2(31.0, 77.0);
+	else if (v == 5) q = vec2(px.x, -px.y) + vec2(117.0, 23.0);
+	else if (v == 6) q = vec2(px.y, px.x) + vec2(64.0, 97.0);
+	else if (v == 7) q = vec2(-px.y, -px.x) + vec2(5.0, 49.0);
 	vec3 ground = texture(ground_tex, vec3(q / 256.0, layer)).rgb;
 	vec3 col = ground;
 	// Seasons on temperate grass and earth (layer ids from IslandGen.G).

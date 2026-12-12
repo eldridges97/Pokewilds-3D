@@ -31,6 +31,7 @@ const RIVERS := {"classic": 3, "lakeland": 4, "jungle": 5, "frozen": 2, "volcani
 	"barrier": 3, "caldera": 2, "archipelago": 3}
 
 var seed_value := 0
+var steps := PackedByteArray()          # levels per cliff, per cell (see _terrace)
 var progress := 0.0                   # 0..0.85 while generating (read by the loading screen)
 var type := "classic"
 var rng := RandomNumberGenerator.new()
@@ -91,6 +92,7 @@ func generate(new_seed: int, new_type := "") -> void:
 		"fjordland": _fjords()
 		"karst": _karst_towers()
 		"barrier": _barrier_islands()
+	_mesas()
 	_terrace()
 	progress = 0.35
 	_lakes()
@@ -278,11 +280,44 @@ func _fjords() -> void:
 ## Karst: steep limestone towers, many standing in the sea.
 func _karst_towers() -> void:
 	var count := int(rng.randi_range(30, 45) * W * W)
+	var rough := _noise(15, 1.0 / 9.0, 3)
 	for t in count:
 		var p := Vector2(SIZE, SIZE) * 0.5 + Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * float(SIZE) * 0.44
 		var r := rng.randf_range(3.0, 7.0) * W
 		var top := rng.randf_range(2.6, 5.5) * LV
-		_stamp_max(p, r + 1.5, func(d: float) -> float: return top * (1.0 - smoothstep(r * 0.7, r + 1.5, d)) - 0.5)
+		# A few overlapping lobes with ragged, uneven sides, not one cylinder.
+		for lobe in rng.randi_range(1, 3):
+			var c := p + Vector2.from_angle(rng.randf() * TAU) * r * rng.randf_range(0.0, 0.7)
+			_plateau(c, r * rng.randf_range(0.6, 1.0), top - rng.randf_range(0.0, 1.5) * LV, 2.0, rough, rng.randf_range(1.0, 1.6), rng.randf() * TAU, 0.45)
+
+## Mesas and buttes: flat-topped rock with sheer, ragged sides on dry, warm
+## ground (many on desert islands, a few anywhere it is dry).
+func _mesas() -> void:
+	var want := int(round((6.0 if type == "desert" else 1.5) * W * W))
+	var rough := _noise(16, 1.0 / 22.0, 3)
+	var placed := 0
+	for n in 600:
+		if placed >= want: break
+		var c := Vector2(rng.randi_range(40, SIZE - 41), rng.randi_range(40, SIZE - 41))
+		var k := int(c.y) * SIZE + int(c.x)
+		if levels[k] < 0.8 or levels[k] > LEVELS * 0.55 or temp[k] < 0.55 or moist[k] > 0.42: continue
+		var r := rng.randf_range(6.0, 26.0) * W * (0.5 if rng.randf() < 0.4 else 1.0)
+		_plateau(c, r, levels[k] + rng.randf_range(1.5, 4.0) * LV, 2.5, rough, rng.randf_range(1.0, 2.2), rng.randf() * TAU, 0.35)
+		placed += 1
+
+## Raises ground to a flat top inside a ragged outline: radius r (stretched
+## along `ang`), sides falling over `edge` metres.
+func _plateau(c: Vector2, r: float, top: float, edge: float, n: FastNoiseLite, stretch: float, ang: float, ragged: float) -> void:
+	var reach := r * stretch * (1.0 + ragged) + edge + 1.0
+	for j in range(maxi(0, int(c.y - reach)), mini(SIZE, int(c.y + reach) + 2)):
+		for i in range(maxi(0, int(c.x - reach)), mini(SIZE, int(c.x + reach) + 2)):
+			var d := (Vector2(i, j) - c).rotated(-ang)
+			d.x /= stretch
+			var q := d.length() - r * (1.0 + ragged * n.get_noise_2d(i, j))
+			if q > edge: continue
+			var k := j * SIZE + i
+			var v := top if q <= 0.0 else lerpf(top, levels[k], smoothstep(0.0, edge, q))
+			levels[k] = maxf(levels[k], v)
 
 ## Barrier islands: long low sandy strips offshore, parallel to the coast.
 func _barrier_islands() -> void:
@@ -324,6 +359,16 @@ var _ramp_noise: FastNoiseLite
 ## grid stair-steps.
 func _terrace() -> void:
 	_ramp_noise = _noise(6, 1.0 / 28.0, 2)
+	# How many levels each cliff spans: 1 (the old 2 m steps) in the lowlands,
+	# up to 4 (8 m faces with wide flats between) in rugged country, in big
+	# patches so whole areas read as stepped hills, tall bluffs or plateaus.
+	var step_noise := _noise(14, 1.0 / (220.0 * W), 2)
+	steps.resize(SIZE * SIZE)
+	for j in SIZE:
+		for i in SIZE:
+			var k := j * SIZE + i
+			var v := step_noise.get_noise_2d(i, j) * 0.9 + clampf(levels[k] / LEVELS, 0.0, 1.0) * 0.9 - 0.15
+			steps[k] = 1 if v < 0.1 or levels[k] < 1.5 else (2 if v < 0.35 else (3 if v < 0.6 else 4))
 	for j in SIZE:
 		for i in SIZE:
 			var k := j * SIZE + i
@@ -333,15 +378,17 @@ func _terrace() -> void:
 	for j in SIZE:
 		for i in SIZE:
 			var k := j * SIZE + i
-			heights[k] = _shape(levels[k], grads[k], _ramp_noise.get_noise_2d(i, j))
+			heights[k] = _shape(levels[k], grads[k], _ramp_noise.get_noise_2d(i, j), steps[k])
 
-func _shape(h: float, grad: float, ramp_n: float) -> float:
+func _shape(h: float, grad: float, ramp_n: float, st: int = 1) -> float:
 	if h <= 0.0:
 		return h * 3.0
-	var w := clampf(grad * CLIFF_W, 0.01, 1.0)
+	var sf := float(st)
+	var hs := h / sf
+	var w := clampf(grad / sf * CLIFF_W, 0.01, 1.0)
 	w = lerpf(w, 1.0, smoothstep(0.48, 0.62, ramp_n))
-	var f := floorf(h)
-	var t := f + smoothstep(1.0 - w, 1.0, h - f)
+	var f := floorf(hs)
+	var t := (f + smoothstep(1.0 - w, 1.0, hs - f)) * sf
 	return SHORE_Y * smoothstep(0.0, 0.25, h) + t * LEVEL_H
 
 func _lower(k: int, y: float) -> void:
@@ -605,6 +652,9 @@ func _ground() -> void:
 				g = G.VOLCANO if n > -0.2 else G.ASH
 			elif volcanic and h > LEVELS * 0.6:
 				g = G.ASH
+			elif t > 0.55 and m < 0.42 and h > LEVELS * 0.45:
+				# Dry high ground (mesa and butte tops): red rock and sand.
+				g = G.BADLANDS if n > -0.15 else G.DESERT
 			elif h > LEVELS * 0.72:
 				g = G.FLOOR
 			elif h > LEVELS * 0.6:
@@ -670,7 +720,8 @@ func _fine() -> void:
 			var g := grads[k] * w0 + grads[k1] * w1 + grads[k2] * w2 + grads[k3] * w3
 			var cv := carve[k] * w0 + carve[k1] * w1 + carve[k2] * w2 + carve[k3] * w3
 			var fk := fj * FS + fi
-			fine_heights[fk] = _shape(h, g, _ramp_noise.get_noise_2d(x, y)) - cv
+			var near := (j0 + int(ty + 0.5)) * SIZE + i0 + int(tx + 0.5)
+			fine_heights[fk] = _shape(h, g, _ramp_noise.get_noise_2d(x, y), steps[near]) - cv
 			fine_colors[fk] = colors[k] * w0 + colors[k1] * w1 + colors[k2] * w2 + colors[k3] * w3
 			var wy := 0.0
 			var ww := 0.0
