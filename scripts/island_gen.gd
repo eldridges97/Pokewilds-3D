@@ -673,6 +673,25 @@ func _ground() -> void:
 	var volcanic := type in ["volcanic", "hotspot", "arc"]
 	# Haunted woods: a few dark patches inside the forest.
 	var haunt := _noise(12, 1.0 / 40.0, 2)
+	# Cliff rock is picked by the highest ground nearby (8 m blocks, spread
+	# one block), so a whole face, foot to lip, keeps the rock of its top.
+	var nb := SIZE / 8
+	var bm := PackedFloat32Array()
+	bm.resize(nb * nb)
+	bm.fill(-100.0)
+	for j in SIZE:
+		for i in SIZE:
+			var b := (j / 8) * nb + i / 8
+			bm[b] = maxf(bm[b], levels[j * SIZE + i])
+	var bx := PackedFloat32Array()
+	bx.resize(nb * nb)
+	for bj in nb:
+		for bi in nb:
+			var v := -100.0
+			for dj in range(maxi(bj - 1, 0), mini(bj + 2, nb)):
+				for di in range(maxi(bi - 1, 0), mini(bi + 2, nb)):
+					v = maxf(v, bm[dj * nb + di])
+			bx[bj * nb + bi] = v
 	for j in SIZE:
 		for i in SIZE:
 			var k := j * SIZE + i
@@ -719,9 +738,11 @@ func _ground() -> void:
 			ground_id[k] = g
 			# Cliff rock from the smooth climate only (no patch noise), so one
 			# face keeps one rock instead of alternating stripes of two.
-			var t0 := temp[k] - heights[k] * LAPSE
+			var h_top := bx[(j / 8) * nb + i / 8]
+			var t0 := temp[k] - h_top * LEVEL_H * LAPSE
 			var m0 := moist[k]
 			var s := 0
+			h = h_top
 			if water_kind[k] != 0: s = 0
 			elif volcanic and h > LEVELS * 0.6: s = 6
 			elif t0 < 0.16: s = 3

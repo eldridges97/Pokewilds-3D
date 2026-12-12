@@ -62,6 +62,7 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 	var fh := gen.fine_heights
 	var verts := PackedVector3Array()
 	var idx := PackedInt32Array()
+	var cols := PackedColorArray()
 	var map := {}
 	for j in range(j0, j1):
 		for i in range(i0, i1):
@@ -77,8 +78,28 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 			for c in corners:
 				if not map.has(c):
 					map[c] = verts.size()
-					var y: float = fw[c] if fw[c] > IslandGen.NO_WATER + 1.0 else fh[c] - 0.1
-					verts.append(Vector3((c % s) * step, y, (c / s) * step))
+					var y: float = fw[c]
+					var foam := 0.0
+					var cx: int = c % s
+					var cy: int = c / s
+					if fw[c] <= IslandGen.NO_WATER + 1.0:
+						# Dry edge: tuck just under the nearby surface instead of
+						# hanging down to the foot of a cliff as a sheet.
+						var top := IslandGen.NO_WATER
+						for d in [1, -1, s, -s, s + 1, s - 1, -s + 1, -s - 1]:
+							var q: int = c + d
+							if q >= 0 and q < fw.size(): top = maxf(top, fw[q])
+						y = fh[c] - 0.1
+						if top > IslandGen.NO_WATER + 1.0: y = maxf(y, top - 0.3)
+					else:
+						# Foam where a fall lands: water well above, two steps off.
+						for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+							var qx: int = cx + d.x
+							var qy: int = cy + d.y
+							if qx < 0 or qy < 0 or qx >= s or qy >= s: continue
+							foam = maxf(foam, clampf((fw[qy * s + qx] - y - 0.4) / 1.2, 0.0, 1.0))
+					verts.append(Vector3(cx * step, y, cy * step))
+					cols.append(Color(foam, 0, 0))
 				ids.append(map[c])
 			# Split along the flatter diagonal, so the crest of a fall runs
 			# smoothly instead of in a sawtooth.
@@ -91,5 +112,6 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = idx
 	return arrays

@@ -20,6 +20,7 @@ float ground_h(vec2 w) {
 	return mix(mix(a, b, t.x), mix(d, e, t.x), t.y);
 }
 varying vec3 wpos;
+varying float foam;
 global uniform float daylight;
 
 const vec3 RIVER[6] = vec3[](vec3(0.604,0.847,0.839), vec3(0.455,0.769,0.816), vec3(0.345,0.659,0.784),
@@ -38,7 +39,7 @@ float soft_noise(vec2 p) {
 	return vnoise(a) * 0.65 + vnoise(b) * 0.35;
 }
 
-void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; foam = COLOR.r; }
 
 void fragment() {
 	vec2 px = floor(wpos.xz * 16.0);
@@ -60,18 +61,30 @@ void fragment() {
 	float a = mix(0.7, 0.92, d);
 	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
 	float steep = 1.0 - smoothstep(0.55, 0.85, abs(fn.y));
-	// Falls: pixel columns across the face, each with its own streaks of
-	// white sliding down at its own pace; a white lip at the crest.
+	// Falls, pixel-art style: a deep blue sheet, light streaks of differing
+	// lengths sliding down in 1/16 m columns, a bright lip at the crest.
 	vec2 tang = normalize(vec2(-fn.z, fn.x) + vec2(1e-4));
 	float cid = floor(dot(wpos.xz, tang) * 16.0);
 	float ch = hash(vec2(cid, 3.0));
-	float flow = fract(wpos.y * (0.6 + 0.5 * ch) + TIME * (1.4 + 0.8 * ch) + ch * 7.0);
-	vec3 fall = mix(vec3(0.62, 0.84, 0.93), vec3(0.95, 0.99, 1.0), step(0.45 + 0.25 * hash(vec2(cid, 9.0)), flow));
-	if (hash(vec2(cid, 5.0)) < 0.18) fall = mix(fall, vec3(0.45, 0.70, 0.85), 0.5);
-	col = mix(col, fall, steep);
-	float crest = smoothstep(0.2, 0.5, steep) * (1.0 - smoothstep(0.6, 0.9, steep));
-	col = mix(col, vec3(0.96, 1.0, 1.0), crest * 0.7);
-	a = mix(a, 0.93, steep);
+	float py = floor(wpos.y * 16.0);
+	float run = py + floor(TIME * (18.0 + 10.0 * ch));
+	float seg = floor(run / (10.0 + 14.0 * ch));
+	float lit = step(0.55, hash(vec2(cid, seg)));
+	float tip = step(0.85, fract(run / (10.0 + 14.0 * ch)));
+	vec3 fall = mix(vec3(0.27, 0.53, 0.75), vec3(0.36, 0.64, 0.84), step(0.5, hash(vec2(cid, 11.0))));
+	fall = mix(fall, vec3(0.70, 0.88, 0.97), lit);
+	fall = mix(fall, vec3(0.97, 1.0, 1.0), lit * tip);
+	col = mix(col, fall, step(0.5, steep));
+	float crest = step(0.15, steep) * step(steep, 0.5);
+	col = mix(col, vec3(0.90, 0.98, 1.0), crest * 0.8);
+	a = mix(a, 0.95, step(0.5, steep));
+	// Foam where a fall lands: churned white rings that pulse outward.
+	if (foam > 0.02 && steep < 0.5) {
+		float ring = fract(soft_noise(px / 6.0) * 3.0 - TIME * 1.2);
+		float f = foam * (0.55 + 0.45 * step(0.5, ring));
+		col = mix(col, vec3(0.95, 1.0, 1.0), step(0.35 + bay * 0.4, f));
+		a = mix(a, 0.97, f);
+	}
 	if (depth < 0.05) col = mix(col, vec3(0.85, 0.97, 0.95), 0.5);
 	ALBEDO = col * daylight;
 	ALPHA = a;

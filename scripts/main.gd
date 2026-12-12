@@ -72,6 +72,7 @@ var cave_cool := 0.0
 var cave_door := Vector3.ZERO
 
 func _ready() -> void:
+	Engine.max_fps = 60  # phones ran at 120 and heated up
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
