@@ -80,7 +80,12 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 					var y: float = fw[c] if fw[c] > IslandGen.NO_WATER + 1.0 else fh[c] - 0.1
 					verts.append(Vector3((c % s) * step, y, (c / s) * step))
 				ids.append(map[c])
-			idx.append_array([ids[0], ids[1], ids[3], ids[0], ids[3], ids[2]])
+			# Split along the flatter diagonal, so the crest of a fall runs
+			# smoothly instead of in a sawtooth.
+			if absf(verts[ids[0]].y - verts[ids[3]].y) <= absf(verts[ids[1]].y - verts[ids[2]].y):
+				idx.append_array([ids[0], ids[1], ids[3], ids[0], ids[3], ids[2]])
+			else:
+				idx.append_array([ids[0], ids[1], ids[2], ids[1], ids[3], ids[2]])
 	if idx.is_empty():
 		return []
 	var arrays := []

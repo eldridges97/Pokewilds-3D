@@ -106,6 +106,11 @@ func generate(new_seed: int, new_type := "") -> void:
 	_rivers()
 	progress = 0.42
 	for k in n:
+		# Lake or river water can't stand above the sea where the ground is
+		# at sea level (it hovered there as a sheet with falls round it).
+		if (water_kind[k] == 2 or water_kind[k] == 3) and heights[k] < 0.05:
+			water_kind[k] = 0
+			water[k] = NO_WATER
 		if water_kind[k] == 0 and heights[k] < 0.0:
 			water[k] = 0.0
 			water_kind[k] = 1
@@ -519,6 +524,16 @@ func _lava() -> void:
 				_lower(k, surface - 0.3 - 0.8 * m)
 				water[k] = surface
 				water_kind[k] = 4
+		# The crater's inner wall: a sloped bowl round the pool, so no rock
+		# needles stand between the lava and the rim.
+		for j in range(peak.y - int(r * 2.2), peak.y + int(r * 2.2) + 1):
+			for i in range(peak.x - int(r * 2.2), peak.x + int(r * 2.2) + 1):
+				if i < 0 or j < 0 or i >= SIZE or j >= SIZE: continue
+				var k := j * SIZE + i
+				if water_kind[k] == 4: continue
+				var dd := Vector2(i, j).distance_to(Vector2(peak)) - r * (1.0 + 0.35 * wob.get_noise_2d(i, j))
+				if dd > r * 1.1: continue
+				_lower(k, surface + 0.4 + maxf(dd, 0.0) * 1.3)
 
 # --- Rivers ---------------------------------------------------------------
 
@@ -702,14 +717,20 @@ func _ground() -> void:
 				g = G.DIRT
 			if type == "karst" and h > 2.0 * LV: g = G.FLOOR
 			ground_id[k] = g
+			# Cliff rock from the smooth climate only (no patch noise), so one
+			# face keeps one rock instead of alternating stripes of two.
+			var t0 := temp[k] - heights[k] * LAPSE
+			var m0 := moist[k]
 			var s := 0
-			match g:
-				G.VOLCANO, G.ASH: s = 6
-				G.SWAMP_MUD, G.SWAMP_GRASS: s = 2
-				G.BADLANDS: s = 5
-				G.DESERT, G.SAND, G.SAVANNA, G.SALT: s = 1
-				G.SNOW, G.ICE: s = 3
-				G.FLOOR, G.ALPINE, G.TAIGA: s = 7
+			if water_kind[k] != 0: s = 0
+			elif volcanic and h > LEVELS * 0.6: s = 6
+			elif t0 < 0.16: s = 3
+			elif type == "karst" and h > 2.0 * LV: s = 7
+			elif t0 > 0.55 and m0 < 0.42 and h > LEVELS * 0.45: s = 5
+			elif h > LEVELS * 0.6 or t0 < 0.27: s = 7
+			elif t0 > 0.6 and m0 < 0.36: s = 5 if h > 1.6 * LV else 1
+			elif t0 > 0.58 and m0 < 0.48: s = 1
+			elif m0 > 0.74 and h < 1.6 * LV: s = 2
 			if s == 0 and h < 1.6 * LV and _near_sea(i, j): s = 4
 			strip_id[k] = s
 
@@ -762,6 +783,10 @@ func _fine() -> void:
 			if water_kind[k2] >= 2: wy += water[k2] * w2; ww += w2
 			if water_kind[k3] >= 2: wy += water[k3] * w3; ww += w3
 			fine_water[fk] = wy / ww if ww > 0.0 else NO_WATER
+			# Mostly under a lake or river: keep the bed below the surface so
+			# no ground pokes through the shallows.
+			if ww > 0.7:
+				fine_heights[fk] = minf(fine_heights[fk], fine_water[fk] - 0.12)
 			fine_lava[fk] = 1 if water_kind[k] == 4 or water_kind[k1] == 4 or water_kind[k2] == 4 or water_kind[k3] == 4 else 0
 
 ## Up to three cave mouths at the foot of tall cliffs (facing the camera),

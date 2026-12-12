@@ -83,6 +83,10 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 			if absf(h[k + 1] - h[k - 1]) > 0.5 or absf(h[k + s] - h[k - s]) > 0.5: continue
 			var g: int = gen.ground_id[k]
 			var p := Vector3(i + rng.randf_range(-0.35, 0.35), h[k], j + rng.randf_range(-0.35, 0.35))
+			# Stand on the ground as drawn, and not on scree, spires or rims.
+			var gy := gen.height_at(p.x, p.z)
+			if absf(gen.height_at(p.x + 0.6, p.z) - gen.height_at(p.x - 0.6, p.z)) > 0.45 or absf(gen.height_at(p.x, p.z + 0.6) - gen.height_at(p.x, p.z - 0.6)) > 0.45: continue
+			p.y = gy
 			# Reeds along lake and river banks.
 			if _by_inland_water(gen, i, j) and rng.randf() < 0.25:
 				_add(spots, "reed_flower1", p)
@@ -104,7 +108,9 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 					break
 			if not placed and TALL_GRASS.has(g) and grass_noise.get_noise_2d(i, j) > TALL_GRASS[g]:
 				for t in 2:
-					_add(spots, "tall_tuft", Vector3(i + rng.randf_range(-0.5, 0.5), h[k], j + rng.randf_range(-0.5, 0.5)))
+					var tp := Vector3(i + rng.randf_range(-0.5, 0.5), 0.0, j + rng.randf_range(-0.5, 0.5))
+					tp.y = gen.height_at(tp.x, tp.z)
+					_add(spots, "tall_tuft", tp)
 	var count := 0
 	objects.clear()
 	shapes.clear()

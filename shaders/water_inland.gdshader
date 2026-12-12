@@ -60,10 +60,18 @@ void fragment() {
 	float a = mix(0.7, 0.92, d);
 	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
 	float steep = 1.0 - smoothstep(0.55, 0.85, abs(fn.y));
-	float column = hash(vec2(floor(wpos.x * 16.0 + wpos.z * 16.0), 1.0));
-	float streak = step(0.55, fract(wpos.y * 1.5 + TIME * 2.2 + column));
-	col = mix(col, mix(vec3(0.70, 0.88, 0.95), vec3(1.0), streak), steep);
-	a = mix(a, 0.95, steep);
+	// Falls: pixel columns across the face, each with its own streaks of
+	// white sliding down at its own pace; a white lip at the crest.
+	vec2 tang = normalize(vec2(-fn.z, fn.x) + vec2(1e-4));
+	float cid = floor(dot(wpos.xz, tang) * 16.0);
+	float ch = hash(vec2(cid, 3.0));
+	float flow = fract(wpos.y * (0.6 + 0.5 * ch) + TIME * (1.4 + 0.8 * ch) + ch * 7.0);
+	vec3 fall = mix(vec3(0.62, 0.84, 0.93), vec3(0.95, 0.99, 1.0), step(0.45 + 0.25 * hash(vec2(cid, 9.0)), flow));
+	if (hash(vec2(cid, 5.0)) < 0.18) fall = mix(fall, vec3(0.45, 0.70, 0.85), 0.5);
+	col = mix(col, fall, steep);
+	float crest = smoothstep(0.2, 0.5, steep) * (1.0 - smoothstep(0.6, 0.9, steep));
+	col = mix(col, vec3(0.96, 1.0, 1.0), crest * 0.7);
+	a = mix(a, 0.93, steep);
 	if (depth < 0.05) col = mix(col, vec3(0.85, 0.97, 0.95), 0.5);
 	ALBEDO = col * daylight;
 	ALPHA = a;
