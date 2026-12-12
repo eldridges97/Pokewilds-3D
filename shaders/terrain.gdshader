@@ -9,6 +9,7 @@ uniform sampler2DArray ground_tex : source_color, filter_nearest, repeat_enable;
 uniform sampler2D kind_map : filter_nearest, repeat_disable;
 uniform sampler2D strips : source_color, filter_nearest, repeat_enable;
 uniform float size = 320.0;
+uniform sampler2D layer_info : filter_nearest;   // x = layer: rgb average colour, a = speckle kept
 uniform float level_h = 2.0;
 uniform float shore_y = 0.35;
 
@@ -36,8 +37,10 @@ void fragment() {
 	// 16 art pixels per metre, as in the 2D build.
 	vec2 px = floor(wpos.xz * 16.0);
 	vec2 p = (px + 0.5) / 16.0;
-	vec2 c0 = floor(p);
-	vec2 f = p - c0;
+	// Where ground kinds meet, the border wanders a metre or two either way.
+	vec2 pj = p + (vec2(vnoise(px / 40.0), vnoise(px / 40.0 + 17.0)) - 0.5) * 3.0;
+	vec2 c0 = floor(pj);
+	vec2 f = pj - c0;
 	float best = -1.0;
 	float layer = 0.0;
 	vec2 corners[4] = vec2[](vec2(0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), vec2(1.0));
@@ -64,6 +67,10 @@ void fragment() {
 	else if (v == 6) q = vec2(px.y, px.x) + vec2(64.0, 97.0);
 	else if (v == 7) q = vec2(-px.y, -px.x) + vec2(5.0, 49.0);
 	vec3 ground = texture(ground_tex, vec3(q / 256.0, layer)).rgb;
+	// Calm the speckled art toward its average colour (less noisy from afar).
+	int li = int(layer + 0.5);
+	vec4 inf = texelFetch(layer_info, ivec2(li, 0), 0);
+	ground = mix(inf.rgb, ground, inf.a);
 	vec3 col = ground;
 	// Seasons on temperate grass and earth (layer ids from IslandGen.G).
 	float temp = texture(kind_map, (floor(p) + 0.5) / size).b;

@@ -456,6 +456,18 @@ func _build_world() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/terrain.gdshader")
 	mat.set_shader_parameter("ground_tex", _ground_layers())
+	# Per layer: average colour (rgb) and how much speckle to keep (a);
+	# the busiest art is calmed most.
+	var calm := PackedFloat32Array()
+	calm.resize(24); calm.fill(0.85)
+	for id in [7]: calm[id] = 0.4           # badlands
+	for id in [2, 6]: calm[id] = 0.6        # rock floor, desert
+	for id in [3, 8, 9, 19]: calm[id] = 0.7 # savanna, volcano, ash, salt
+	var li := Image.create(24, 1, false, Image.FORMAT_RGBAF)
+	for id in 24:
+		var a: Vector3 = _layer_avg[id]
+		li.set_pixel(id, 0, Color(a.x, a.y, a.z, calm[id]))
+	mat.set_shader_parameter("layer_info", ImageTexture.create_from_image(li))
 	mat.set_shader_parameter("strips", load("res://assets/cliff_strips.png"))
 	mat.set_shader_parameter("size", float(IslandGen.SIZE))
 	var kinds := PackedByteArray()
@@ -564,6 +576,8 @@ func _build_world() -> void:
 var _layers: Texture2DArray
 
 ## The painted ground art, one 256 px layer each (128 px squares tiled 2x2).
+var _layer_avg := PackedVector3Array()
+
 func _ground_layers() -> Texture2DArray:
 	if _layers != null: return _layers
 	var images: Array[Image] = []
@@ -583,6 +597,13 @@ func _ground_layers() -> Texture2DArray:
 					big.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(ox, oy))
 			img = big
 		images.append(img)
+		var acc := Vector3.ZERO
+		for yy in range(0, img.get_height(), 4):
+			for xx in range(0, img.get_width(), 4):
+				var c := img.get_pixel(xx, yy)
+				acc += Vector3(c.r, c.g, c.b)
+		_layer_avg.append(acc / float((img.get_height() / 4) * (img.get_width() / 4)))
+	while _layer_avg.size() < 24: _layer_avg.append(Vector3(0.5, 0.5, 0.5))
 	_layers = Texture2DArray.new()
 	_layers.create_from_images(images)
 	return _layers

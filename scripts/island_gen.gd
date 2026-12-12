@@ -31,6 +31,9 @@ const RIVERS := {"classic": 3, "lakeland": 4, "jungle": 5, "frozen": 2, "volcani
 	"barrier": 3, "caldera": 2, "archipelago": 3}
 
 var seed_value := 0
+var roll := PackedFloat32Array()        # gentle rise and fall of the flats, metres
+var _edge_t: FastNoiseLite                # fine jitter on climate so biome edges interfinger
+var _edge_m: FastNoiseLite
 var steps := PackedByteArray()          # levels per cliff, per cell (see _terrace)
 var progress := 0.0                   # 0..0.85 while generating (read by the loading screen)
 var type := "classic"
@@ -93,6 +96,7 @@ func generate(new_seed: int, new_type := "") -> void:
 		"karst": _karst_towers()
 		"barrier": _barrier_islands()
 	_mesas()
+	_valleys()
 	_terrace()
 	progress = 0.35
 	_lakes()
@@ -105,6 +109,8 @@ func generate(new_seed: int, new_type := "") -> void:
 		if water_kind[k] == 0 and heights[k] < 0.0:
 			water[k] = 0.0
 			water_kind[k] = 1
+	_edge_t = _noise(21, 1.0 / 11.0, 3)
+	_edge_m = _noise(22, 1.0 / 13.0, 3)
 	_paint()
 	progress = 0.52
 	_ground()
@@ -349,6 +355,22 @@ func _stamp_max(p: Vector2, reach: float, f: Callable) -> void:
 				var k := j * SIZE + i
 				levels[k] = maxf(levels[k], f.call(d))
 
+## Erosion: winding valleys cut into the high ground, deeper the higher it
+## is (never down to the shore), so plateaus break into spurs, mesas and
+## buttes instead of rising in even rings.
+func _valleys() -> void:
+	var vn := _noise(18, 1.0 / (110.0 * W), 3)
+	var wx := _noise(19, 1.0 / (200.0 * W), 2)
+	var wy := _noise(20, 1.0 / (200.0 * W), 2)
+	for j in SIZE:
+		for i in SIZE:
+			var k := j * SIZE + i
+			if levels[k] <= 1.0: continue
+			var x := i + wx.get_noise_2d(i, j) * 60.0 * W
+			var y := j + wy.get_noise_2d(i, j) * 60.0 * W
+			var r := pow(1.0 - absf(vn.get_noise_2d(x, y)), 7.0)
+			levels[k] -= r * minf(levels[k] - 1.0, LEVELS * 0.5) * 0.6
+
 # --- Terraces -------------------------------------------------------------
 
 var _ramp_noise: FastNoiseLite
@@ -375,10 +397,14 @@ func _terrace() -> void:
 			var gx := levels[k + 1] - levels[k - 1] if i > 0 and i < SIZE - 1 else 0.0
 			var gy := levels[k + SIZE] - levels[k - SIZE] if j > 0 and j < SIZE - 1 else 0.0
 			grads[k] = maxf(0.002, Vector2(gx, gy).length() * 0.5)
+	# Flats are never quite level: a slow rise and fall of up to ~0.6 m.
+	var roll_noise := _noise(17, 1.0 / 45.0, 2)
+	roll.resize(SIZE * SIZE)
 	for j in SIZE:
 		for i in SIZE:
 			var k := j * SIZE + i
-			heights[k] = _shape(levels[k], grads[k], _ramp_noise.get_noise_2d(i, j), steps[k])
+			roll[k] = roll_noise.get_noise_2d(i, j) * 0.9 * smoothstep(0.3, 1.2, levels[k])
+			heights[k] = _shape(levels[k], grads[k], _ramp_noise.get_noise_2d(i, j), steps[k]) + roll[k]
 
 func _shape(h: float, grad: float, ramp_n: float, st: int = 1) -> float:
 	if h <= 0.0:
@@ -388,7 +414,12 @@ func _shape(h: float, grad: float, ramp_n: float, st: int = 1) -> float:
 	var w := clampf(grad / sf * CLIFF_W, 0.01, 1.0)
 	w = lerpf(w, 1.0, smoothstep(0.48, 0.62, ramp_n))
 	var f := floorf(hs)
-	var t := (f + smoothstep(1.0 - w, 1.0, hs - f)) * sf
+	var x := hs - f
+	# The lower third of each drop is a scree apron spreading out from the
+	# cliff's foot (concave), the rest the sheer face.
+	var w2 := minf(1.0, w * 4.0 + 0.08)
+	var scree := pow(smoothstep(1.0 - w2, 1.0 - w * 0.6, x), 1.8)
+	var t := (f + 0.35 * scree + 0.65 * smoothstep(1.0 - w, 1.0, x)) * sf
 	return SHORE_Y * smoothstep(0.0, 0.25, h) + t * LEVEL_H
 
 func _lower(k: int, y: float) -> void:
@@ -593,8 +624,8 @@ func _paint() -> void:
 		if water_kind[k] >= 2:
 			colors[k] = BED
 			continue
-		var t := temp[k] - y * LAPSE
-		var m := moist[k]
+		var t := temp[k] - y * LAPSE + 0.05 * _edge_t.get_noise_2d(k % SIZE, k / SIZE)
+		var m := moist[k] + 0.07 * _edge_m.get_noise_2d(k % SIZE, k / SIZE)
 		var col := GRASS
 		col = col.lerp(FOREST, smoothstep(0.55, 0.70, m))
 		col = col.lerp(JUNGLE, smoothstep(0.62, 0.75, t) * smoothstep(0.6, 0.75, m))
@@ -631,8 +662,8 @@ func _ground() -> void:
 		for i in SIZE:
 			var k := j * SIZE + i
 			var h := levels[k]
-			var t := temp[k] - heights[k] * LAPSE
-			var m := moist[k]
+			var t := temp[k] - heights[k] * LAPSE + 0.05 * _edge_t.get_noise_2d(i, j)
+			var m := moist[k] + 0.07 * _edge_m.get_noise_2d(i, j)
 			var n := patch.get_noise_2d(i, j)
 			var g := G.MEADOW
 			if water_kind[k] == 1:
@@ -654,7 +685,7 @@ func _ground() -> void:
 				g = G.ASH
 			elif t > 0.55 and m < 0.42 and h > LEVELS * 0.45:
 				# Dry high ground (mesa and butte tops): red rock and sand.
-				g = G.BADLANDS if n > -0.15 else G.DESERT
+				g = G.BADLANDS if n > -0.55 else G.DESERT
 			elif h > LEVELS * 0.72:
 				g = G.FLOOR
 			elif h > LEVELS * 0.6:
@@ -719,9 +750,10 @@ func _fine() -> void:
 			var h := levels[k] * w0 + levels[k1] * w1 + levels[k2] * w2 + levels[k3] * w3
 			var g := grads[k] * w0 + grads[k1] * w1 + grads[k2] * w2 + grads[k3] * w3
 			var cv := carve[k] * w0 + carve[k1] * w1 + carve[k2] * w2 + carve[k3] * w3
+			var rl := roll[k] * w0 + roll[k1] * w1 + roll[k2] * w2 + roll[k3] * w3
 			var fk := fj * FS + fi
 			var near := (j0 + int(ty + 0.5)) * SIZE + i0 + int(tx + 0.5)
-			fine_heights[fk] = _shape(h, g, _ramp_noise.get_noise_2d(x, y), steps[near]) - cv
+			fine_heights[fk] = _shape(h, g, _ramp_noise.get_noise_2d(x, y), steps[near]) + rl - cv
 			fine_colors[fk] = colors[k] * w0 + colors[k1] * w1 + colors[k2] * w2 + colors[k3] * w3
 			var wy := 0.0
 			var ww := 0.0
