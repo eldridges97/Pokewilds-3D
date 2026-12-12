@@ -1,4 +1,4 @@
-# Creature Game
+# Creature Game 3D
 
 (Package id stays com.pokewilds.proto3d so phone installs update in place and keep saves.)
 
