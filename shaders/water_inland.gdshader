@@ -61,29 +61,22 @@ void fragment() {
 	float a = mix(0.7, 0.92, d);
 	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
 	float steep = 1.0 - smoothstep(0.55, 0.85, abs(fn.y));
-	// Falls, pixel-art style: a deep blue sheet, light streaks of differing
-	// lengths sliding down in 1/16 m columns, a bright lip at the crest.
+	// Falls: broad bands of water sliding down in 1/4 m columns, three
+	// calm tones and a few long light lines, no per-pixel noise.
 	vec2 tang = normalize(vec2(-fn.z, fn.x) + vec2(1e-4));
-	float cid = floor(dot(wpos.xz, tang) * 16.0);
-	float ch = hash(vec2(cid, 3.0));
-	float py = floor(wpos.y * 16.0);
-	float run = py + floor(TIME * (18.0 + 10.0 * ch));
-	float seg = floor(run / (10.0 + 14.0 * ch));
-	float lit = step(0.55, hash(vec2(cid, seg)));
-	float tip = step(0.85, fract(run / (10.0 + 14.0 * ch)));
-	vec3 fall = mix(vec3(0.27, 0.53, 0.75), vec3(0.36, 0.64, 0.84), step(0.5, hash(vec2(cid, 11.0))));
-	fall = mix(fall, vec3(0.70, 0.88, 0.97), lit);
-	fall = mix(fall, vec3(0.97, 1.0, 1.0), lit * tip);
+	float cid = floor(dot(wpos.xz, tang) * 8.0);
+	float flow = vnoise(vec2(cid * 0.45, floor(wpos.y * 16.0) / 16.0 * 0.45 + TIME * 1.6)) * 0.75
+		+ vnoise(vec2(cid * 1.3 + 4.0, wpos.y * 0.9 + TIME * 2.6)) * 0.25;
+	vec3 fall = flow < 0.4 ? vec3(0.30, 0.56, 0.78) : (flow < 0.68 ? vec3(0.45, 0.70, 0.88) : vec3(0.72, 0.89, 0.97));
+	if (flow > 0.84) fall = vec3(0.93, 0.99, 1.0);
 	col = mix(col, fall, step(0.5, steep));
-	float crest = step(0.15, steep) * step(steep, 0.5);
-	col = mix(col, vec3(0.90, 0.98, 1.0), crest * 0.8);
-	a = mix(a, 0.95, step(0.5, steep));
-	// Foam where a fall lands: churned white rings that pulse outward.
-	if (foam > 0.02 && steep < 0.5) {
-		float ring = fract(soft_noise(px / 6.0) * 3.0 - TIME * 1.2);
-		float f = foam * (0.55 + 0.45 * step(0.5, ring));
-		col = mix(col, vec3(0.95, 1.0, 1.0), step(0.35 + bay * 0.4, f));
-		a = mix(a, 0.97, f);
+	a = mix(a, 0.92, step(0.5, steep));
+	// Foam where a fall lands: soft white rings drifting outward.
+	if (foam > 0.05 && steep < 0.5) {
+		float ring = fract(soft_noise(px / 10.0) * 2.0 - TIME * 0.6);
+		float f = foam * step(0.45, ring);
+		col = mix(col, vec3(0.92, 0.98, 1.0), step(0.3, f) * 0.85);
+		a = mix(a, 0.95, step(0.3, f));
 	}
 	if (depth < 0.05) col = mix(col, vec3(0.85, 0.97, 0.95), 0.5);
 	ALBEDO = col * daylight;

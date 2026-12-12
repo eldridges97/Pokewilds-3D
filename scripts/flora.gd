@@ -102,7 +102,11 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 			for r in rules:
 				roll -= float(r[1])
 				if roll < 0.0:
-					_add(spots, r[0], p)
+					# Alpine flowers lie flat in the grass, as the old ground tile.
+					if r[0] == "alpine_flower1":
+						_add(flats, r[0], p + Vector3(0, 0.03, 0))
+					else:
+						_add(spots, r[0], p)
 					if r[2]: solid.append(p)
 					placed = true
 					break

@@ -417,7 +417,7 @@ func _process(delta: float) -> void:
 	_cave_check(delta)
 	# Tide: the sea rises and falls 0.5 m over three minutes.
 	tide_time += delta
-	var tide := 0.25 * sin(tide_time * TAU / 180.0)
+	var tide := 0.0  # tides off for now: the sea clipped through low ground
 	if gen != null: gen.tide = tide
 	sea_plane.position.y = tide
 	sea_mat.set_shader_parameter("tide", tide)

@@ -108,7 +108,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	for k in n:
 		# Lake or river water can't stand above the sea where the ground is
 		# at sea level (it hovered there as a sheet with falls round it).
-		if (water_kind[k] == 2 or water_kind[k] == 3) and heights[k] < 0.05:
+		if (water_kind[k] == 2 or water_kind[k] == 3) and heights[k] < 0.05 and water[k] < 0.5:
 			water_kind[k] = 0
 			water[k] = NO_WATER
 		if water_kind[k] == 0 and heights[k] < 0.0:
