@@ -1,4 +1,6 @@
-# Pokewilds 3D
+# Creature Game
+
+(Package id stays com.pokewilds.proto3d so phone installs update in place and keep saves.)
 
 Rewrite of Pokewilds' world as real 3D: a height map with terraces and cliff
 faces, a fixed 3/4 camera, billboard sprites (Gen 5 style). Godot 4.7,

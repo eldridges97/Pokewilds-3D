@@ -3,7 +3,7 @@ config_version=5
 
 [application]
 
-config/name="Pokewilds 3D"
+config/name="Creature Game"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 
