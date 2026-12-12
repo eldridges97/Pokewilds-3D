@@ -60,6 +60,10 @@ var audio: AudioStreamPlayer
 var map_tex: ImageTexture
 var minimap: TextureRect
 var mini_atlas: AtlasTexture
+var mini_marker: Control
+var mini_zoom_label: Label
+var mini_zoom := 0
+const MINI_SPANS := [48.0, 128.0, 320.0, 1024.0]   # metres across; tap the minimap to cycle
 var waypoints: Array = []
 var features: Features
 var debug: DebugMenu
@@ -140,16 +144,33 @@ func _ready() -> void:
 	minimap.size = Vector2(180, 180)
 	mini_atlas = AtlasTexture.new()
 	minimap.texture = mini_atlas
-	var dot := ColorRect.new()
-	dot.color = Color(1, 0.25, 0.25)
-	dot.size = Vector2(14, 14)
-	dot.position = Vector2(83, 83)
+	mini_marker = Control.new()
+	mini_marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var ring := ColorRect.new()
 	ring.color = Color.WHITE
 	ring.size = Vector2(20, 20)
-	ring.position = Vector2(80, 80)
-	minimap.add_child(ring)
-	minimap.add_child(dot)
+	ring.position = Vector2(-10, -10)
+	ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var dot := ColorRect.new()
+	dot.color = Color(1, 0.25, 0.25)
+	dot.size = Vector2(14, 14)
+	dot.position = Vector2(-7, -7)
+	dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mini_marker.add_child(ring)
+	mini_marker.add_child(dot)
+	minimap.add_child(mini_marker)
+	mini_zoom_label = Label.new()
+	mini_zoom_label.position = Vector2(6, 150)
+	mini_zoom_label.add_theme_font_size_override("font_size", 18)
+	mini_zoom_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	mini_zoom_label.add_theme_constant_override("outline_size", 5)
+	mini_zoom_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap.add_child(mini_zoom_label)
+	minimap.mouse_filter = Control.MOUSE_FILTER_STOP
+	minimap.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			mini_zoom = (mini_zoom + 1) % MINI_SPANS.size()
+			minimap.accept_event())
 	ui_layer.add_child(minimap)
 	apply_options()
 	save = SaveGame.new()
@@ -408,7 +429,17 @@ func _process(delta: float) -> void:
 	info.text = ("%d fps  gen %.1fs build %.1fs  %d MB   " % [Engine.get_frames_per_second(), gen_ms / 1000.0, build_ms / 1000.0, int(OS.get_static_memory_usage() / 1048576.0)] if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s island %d, %d   %s%s" % [gen.type.capitalize() if gen else "", world_x, world_y, clock.label(), "   cave" if cave != null else ""]
 	if map_tex != null and minimap.visible:
 		var pp := player.global_position if cave == null else cave_door
-		mini_atlas.region = Rect2(pp.x - 24, pp.z - 24, 48, 48)
+		var span: float = minf(MINI_SPANS[mini_zoom], IslandGen.SIZE)
+		var half := span * 0.5
+		var c := Vector2(pp.x, pp.z)
+		if span < IslandGen.SIZE:
+			c = c.clamp(Vector2(half, half), Vector2(IslandGen.SIZE - half, IslandGen.SIZE - half))
+		else:
+			c = Vector2(IslandGen.SIZE, IslandGen.SIZE) * 0.5
+		mini_atlas.region = Rect2(c.x - half, c.y - half, span, span)
+		var mp := (Vector2(pp.x, pp.z) - mini_atlas.region.position) / span * minimap.size
+		mini_marker.position = mp.clamp(Vector2.ZERO, minimap.size)
+		mini_zoom_label.text = "All" if span >= IslandGen.SIZE else "%d m" % int(span)
 
 func _build_world() -> void:
 	var t0 := Time.get_ticks_msec()
@@ -661,6 +692,17 @@ func _shot_run() -> void:
 		get_viewport().get_texture().get_image().save_png(prefix + "_pad.png")
 		tch.call(0, sr.get_center(), false)
 		print("TEST pad moved x ", snappedf(player.global_position.x - from.x, 0.1), " zoom ", z0, "->", zoom, " stick ", pad.value)
+		# Minimap: tap twice to zoom out to 320 m, shoot it, tap twice more back.
+		var mc := minimap.get_global_rect().get_center()
+		for n in 2:
+			tch.call(7, mc, true); await get_tree().process_frame
+			tch.call(7, mc, false); await get_tree().process_frame
+		for f in 5: await get_tree().process_frame
+		print("TEST minimap zoom ", mini_zoom, " ", mini_zoom_label.text)
+		get_viewport().get_texture().get_image().save_png(prefix + "_minimap.png")
+		for n in 2:
+			tch.call(7, mc, true); await get_tree().process_frame
+			tch.call(7, mc, false); await get_tree().process_frame
 		# Sinking: walk into cliffs from many spots; the feet must stay on the drawn ground.
 		var worst := 0.0
 		var worst_at := Vector3.ZERO
