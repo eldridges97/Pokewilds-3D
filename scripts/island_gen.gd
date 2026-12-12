@@ -9,7 +9,9 @@ const W := SIZE / 512.0    # island size against the first 512 m islands
 const FEAT := 3.0          # lakes and rivers against the first islands
 const LEVEL_H := 2.0       # metres per terrace level
 const CLIFF_W := 0.5       # horizontal width of a cliff face, metres
-const LEVELS := 20.0       # raw height 1.0 = this many levels
+const LEVELS := 20.0
+const LV := LEVELS / 5.0     # level thresholds below were tuned at 5 levels
+const LAPSE := 0.010 / LV    # colder per metre up (tuned when peaks were ~10 m)       # raw height 1.0 = this many levels
 const SHORE_Y := 0.35      # flat lowland height above the sea
 const FINE := 2            # render samples per metre
 const FS := (SIZE - 1) * FINE + 1
@@ -265,8 +267,8 @@ func _fjords() -> void:
 		var a := rng.randf() * TAU
 		var p := Vector2(SIZE, SIZE) * 0.5 + Vector2.from_angle(a) * float(SIZE) * 0.45
 		var heading := a + PI
-		var length := rng.randi_range(70, 120)
-		var width := rng.randf_range(3.0, 5.0)
+		var length := int(rng.randi_range(70, 120) * W)
+		var width := rng.randf_range(3.0, 5.0) * W
 		for step in length:
 			heading += rng.randf_range(-0.12, 0.12)
 			p += Vector2.from_angle(heading)
@@ -275,24 +277,25 @@ func _fjords() -> void:
 
 ## Karst: steep limestone towers, many standing in the sea.
 func _karst_towers() -> void:
-	var count := rng.randi_range(30, 45)
+	var count := int(rng.randi_range(30, 45) * W * W)
 	for t in count:
 		var p := Vector2(SIZE, SIZE) * 0.5 + Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * float(SIZE) * 0.44
-		var r := rng.randf_range(3.0, 7.0)
-		var top := rng.randf_range(2.6, 5.5)
+		var r := rng.randf_range(3.0, 7.0) * W
+		var top := rng.randf_range(2.6, 5.5) * LV
 		_stamp_max(p, r + 1.5, func(d: float) -> float: return top * (1.0 - smoothstep(r * 0.7, r + 1.5, d)) - 0.5)
 
 ## Barrier islands: long low sandy strips offshore, parallel to the coast.
 func _barrier_islands() -> void:
 	var count := rng.randi_range(3, 5)
-	var ring := radii[0] + 22.0
+	var ring := radii[0] + 22.0 * W
 	for b in count:
 		var a0 := rng.randf() * TAU
 		var arc := rng.randf_range(0.35, 0.6)
-		for step in 80:
-			var a := a0 + arc * step / 79.0
-			var p := Vector2(SIZE, SIZE) * 0.5 + Vector2.from_angle(a) * (ring + sin(step * 0.15) * 3.0)
-			var w := 3.5 * sin(PI * step / 79.0) + 0.5
+		var steps := int(80 * W)
+		for step in steps:
+			var a := a0 + arc * step / float(steps - 1)
+			var p := Vector2(SIZE, SIZE) * 0.5 + Vector2.from_angle(a) * (ring + sin(step * 0.15 / W) * 3.0 * W)
+			var w := 3.5 * W * sin(PI * step / float(steps - 1)) + 0.5
 			_stamp_max(p, w + 2.0, func(d: float) -> float: return 0.9 * (1.0 - d / (w + 2.0)) - 0.3)
 
 func _stamp_min(p: Vector2, reach: float, f: Callable) -> void:
@@ -543,7 +546,7 @@ func _paint() -> void:
 		if water_kind[k] >= 2:
 			colors[k] = BED
 			continue
-		var t := temp[k] - y * 0.010
+		var t := temp[k] - y * LAPSE
 		var m := moist[k]
 		var col := GRASS
 		col = col.lerp(FOREST, smoothstep(0.55, 0.70, m))
@@ -552,7 +555,7 @@ func _paint() -> void:
 		col = col.lerp(TUNDRA, 1.0 - smoothstep(0.22, 0.32, t))
 		col = col.lerp(SNOW, 1.0 - smoothstep(0.10, 0.18, t))
 		if type in ["volcanic", "hotspot", "arc"]:
-			col = col.lerp(ASH, smoothstep(4.0, 6.0, h))
+			col = col.lerp(ASH, smoothstep(4.0 * LV, 6.0 * LV, h))
 		if type == "atoll":
 			col = col.lerp(SAND, 0.55)
 		col = col.lerp(SAND, 1.0 - smoothstep(0.15, 0.30, h))
@@ -581,7 +584,7 @@ func _ground() -> void:
 		for i in SIZE:
 			var k := j * SIZE + i
 			var h := levels[k]
-			var t := temp[k] - heights[k] * 0.010
+			var t := temp[k] - heights[k] * LAPSE
 			var m := moist[k]
 			var n := patch.get_noise_2d(i, j)
 			var g := G.MEADOW
@@ -591,6 +594,9 @@ func _ground() -> void:
 				g = G.MUDFLAT
 			elif h < 0.3:
 				g = G.SNOW if t < 0.18 else (G.SALT if type == "desert" and n > 0.3 else G.SAND)
+			elif volcanic and h > LEVELS * 0.85:
+				# Crater rim: warm rock and ash even on a cold island.
+				g = G.VOLCANO if n > -0.2 else G.ASH
 			elif t < 0.14:
 				g = G.ICE if n > 0.55 else G.SNOW
 			elif t < 0.27:
@@ -604,16 +610,16 @@ func _ground() -> void:
 			elif h > LEVELS * 0.6:
 				g = G.ALPINE
 			elif t > 0.6 and m < 0.36:
-				g = G.BADLANDS if h > 1.6 and n > 0.1 else G.DESERT
+				g = G.BADLANDS if h > 1.6 * LV and n > 0.1 else G.DESERT
 			elif t > 0.58 and m < 0.48:
 				g = G.SAVANNA
-			elif m > 0.74 and h < 1.6:
+			elif m > 0.74 and h < 1.6 * LV:
 				g = G.SWAMP_MUD if n > 0.25 else G.SWAMP_GRASS
 			elif m > 0.58:
 				g = G.HAUNTED if haunt.get_noise_2d(i, j) > 0.5 and t < 0.55 else G.TALL
 			elif n > 0.62:
 				g = G.DIRT
-			if type == "karst" and h > 2.0: g = G.FLOOR
+			if type == "karst" and h > 2.0 * LV: g = G.FLOOR
 			ground_id[k] = g
 			var s := 0
 			match g:
@@ -623,7 +629,7 @@ func _ground() -> void:
 				G.DESERT, G.SAND, G.SAVANNA, G.SALT: s = 1
 				G.SNOW, G.ICE: s = 3
 				G.FLOOR, G.ALPINE, G.TAIGA: s = 7
-			if s == 0 and h < 1.6 and _near_sea(i, j): s = 4
+			if s == 0 and h < 1.6 * LV and _near_sea(i, j): s = 4
 			strip_id[k] = s
 
 func _near_sea(i: int, j: int) -> bool:
@@ -822,7 +828,7 @@ func ground_at(k: int) -> String:
 	var h := levels[k]
 	if h < 0.0: return ""
 	if h < 0.3: return "beach" if temp[k] > 0.5 else ""
-	var t := temp[k] - heights[k] * 0.010
+	var t := temp[k] - heights[k] * LAPSE
 	var m := moist[k]
 	if t < 0.25: return "cold"
 	if m > 0.58: return "forest"

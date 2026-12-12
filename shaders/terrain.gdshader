@@ -19,6 +19,11 @@ global uniform float wetness;  // rain darkens the ground
 // No sin(): it loses precision on phone GPUs at large coordinates.
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 
+float vnoise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
@@ -45,7 +50,14 @@ void fragment() {
 	// The sea floor is all sand: mixed ground kinds there showed through the
 	// water as a grid of 1 m squares.
 	if (wpos.y < -0.25 - 0.3 * hash(px)) layer = 1.0;
-	vec3 ground = texture(ground_tex, vec3(px / 256.0, layer)).rgb;
+	// Break the 16 m repeat of the ground art: blotches (about 12 m) show it
+	// as is, swapped on its diagonal, or mirrored, each shifted, with a
+	// pixel dither where they meet.
+	float sel = vnoise(px / 190.0) * 0.7 + vnoise(px / 83.0 + 5.3) * 0.3 + (hash(px * 0.37) - 0.5) * 0.06;
+	vec2 q = px;
+	if (sel > 0.62) q = vec2(px.y, px.x) + vec2(97.0, 53.0);
+	else if (sel < 0.40) q = vec2(-px.x, px.y) + vec2(31.0, 170.0);
+	vec3 ground = texture(ground_tex, vec3(q / 256.0, layer)).rgb;
 	vec3 col = ground;
 	// Seasons on temperate grass and earth (layer ids from IslandGen.G).
 	float temp = texture(kind_map, (floor(p) + 0.5) / size).b;
