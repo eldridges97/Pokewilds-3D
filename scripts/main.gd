@@ -300,14 +300,16 @@ func _edge_check() -> void:
 		else: dir.x = 0
 	if dir == Vector2i.ZERO or not (player.surfing or player.flying): return
 	var want := Vector2i(world_x + dir.x, world_y + dir.y)
-	if job.is_empty() or Vector2i(job.wx, job.wy) != want:
-		if job_task >= 0: return   # wait for the one running
-		_launch(want.x, want.y, island_type(want.x, want.y))
-		return
+	# Finish whatever island is being made first: one made for another edge
+	# used to stay "running" forever and block every crossing after it.
 	if job_task >= 0 and WorkerThreadPool.is_task_completed(job_task):
 		WorkerThreadPool.wait_for_task_completion(job_task)
 		job_task = -1
 		job.ready = true
+	if job.is_empty() or Vector2i(job.wx, job.wy) != want:
+		if job_task >= 0: return   # wait for the one running
+		_launch(want.x, want.y, island_type(want.x, want.y))
+		return
 	var crossed := (dir.x < 0 and p.x < -GAP * 0.5) or (dir.x > 0 and p.x > s - 1.0 + GAP * 0.5) 		or (dir.y < 0 and p.z < -GAP * 0.5) or (dir.y > 0 and p.z > s - 1.0 + GAP * 0.5)
 	if crossed and job.ready:
 		save.save()
@@ -686,13 +688,19 @@ func _shot_run() -> void:
 		Flora.take(Flora.objects[0][1], 0.05)
 		save.log_event(["take", Flora.last_pos])
 		var hops := [[Vector2i(-1, 0), Vector3(-6, 0, 160), Vector3(-14, 0, 160)], [Vector2i(0, 0), Vector3(IslandGen.SIZE + 5, 0, 160), Vector3(IslandGen.SIZE + 13, 0, 160)]]
+		# Start an island for the south edge, then head west before it is done.
+		player.can_surf = true
+		player.surfing = true
+		player.global_position = Vector3(160, 0, IslandGen.SIZE + 5)
+		var ts := Time.get_ticks_msec()
+		while job_task < 0 and Time.get_ticks_msec() - ts < 3000: await get_tree().process_frame
 		for h in hops:
 			player.can_surf = true
 			player.surfing = true
 			player.global_position = h[1]
 			var t0 := Time.get_ticks_msec()
 			while job_task < 0 and Time.get_ticks_msec() - t0 < 3000: await get_tree().process_frame
-			while job_task >= 0 and Time.get_ticks_msec() - t0 < 20000: await get_tree().process_frame
+			while (job_task >= 0 or job.is_empty() or Vector2i(job.wx, job.wy) != h[0]) and Time.get_ticks_msec() - t0 < 40000: await get_tree().process_frame
 			player.global_position = h[2]
 			player.surfing = true
 			for f in 30:

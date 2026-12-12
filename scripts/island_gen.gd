@@ -235,9 +235,13 @@ func _caldera(p: Vector2, r: float, e: float, breach: float) -> float:
 	if d > 0.62:
 		h = maxf(h, 0.45 * (1.0 - (d - 0.6) / 0.45) + 0.2 * e)
 		h = minf(h, 0.3 - (d - 0.95) * 2.5)
+	# The breach: a channel of wavering width (metres), not a straight wedge.
 	var gap := absf(angle_difference(p.angle(), breach))
-	if gap < 0.22 and d < 1.1:
-		h = minf(h, -0.2)
+	if gap < 1.2 and d < 1.15:
+		var side := p.length() * sin(gap)
+		var width := r * (0.06 + 0.05 * e) * (1.0 + 0.5 * sin(d * 9.0 + e * 3.0))
+		var cut := smoothstep(width + 10.0, width, side)
+		h = lerpf(h, minf(h, -0.2), cut)
 	return h
 
 ## Fjords: long, narrow sea inlets winding in from the coast, walled by
