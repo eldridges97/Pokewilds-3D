@@ -11,6 +11,11 @@ var camera: Camera3D
 var world_root: Node3D
 var info: Label
 var status: Label
+var load_layer: CanvasLayer
+var load_bar: ProgressBar
+var load_text: Label
+var build_pending := 0       # frames until the waiting island is built (lets the loading screen draw)
+var edge_wait := false       # held at the crossing line until the next island is ready
 var pad: TouchPad
 var task_id := -1
 var built_chunks: Array = []
@@ -160,6 +165,8 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	var loaded := {}
 	if OS.get_environment("PW3D_SHOT") != "":
+		get_tree().create_timer(3.0).timeout.connect(func():
+			get_viewport().get_texture().get_image().save_png(OS.get_environment("PW3D_SHOT") + "_loading.png"))
 		party.team.append(BattleEngine.make_pokemon("charmander", 8))
 		survival.bag["POKE BALL"] = 10
 	elif SaveGame.exists():
@@ -179,6 +186,55 @@ func _ready() -> void:
 	home_type = args[1] if args.size() >= 2 else ""
 	_start("")
 
+## Loading screen: dark cover, a line of text and a progress bar.
+func _build_loading() -> void:
+	load_layer = CanvasLayer.new()
+	load_layer.layer = 20
+	add_child(load_layer)
+	var bg := ColorRect.new()
+	bg.color = Color(0.06, 0.08, 0.11)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	load_layer.add_child(bg)
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.custom_minimum_size = Vector2(620, 0)
+	box.position = Vector2(-310, -50)
+	box.add_theme_constant_override("separation", 18)
+	load_layer.add_child(box)
+	load_text = Label.new()
+	load_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	load_text.add_theme_font_size_override("font_size", 34)
+	box.add_child(load_text)
+	load_bar = ProgressBar.new()
+	load_bar.custom_minimum_size = Vector2(620, 26)
+	load_bar.max_value = 1.0
+	load_bar.show_percentage = false
+	var back := StyleBoxFlat.new()
+	back.bg_color = Color(0.16, 0.19, 0.24)
+	back.set_corner_radius_all(6)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.45, 0.72, 0.33)
+	fill.set_corner_radius_all(6)
+	load_bar.add_theme_stylebox_override("background", back)
+	load_bar.add_theme_stylebox_override("fill", fill)
+	box.add_child(load_bar)
+	load_layer.visible = false
+
+func _loading_update() -> void:
+	var on := task_id >= 0 or build_pending > 0 or edge_wait
+	load_layer.visible = on
+	if not on: return
+	var g = job.get("gen") if not job.is_empty() else null
+	var frac: float = 1.0 if build_pending > 0 or g == null else g.progress
+	if not job.is_empty() and job.get("built", 0) > 0:
+		frac = 0.85 + 0.15 * float(job.built) / float(maxi(1, job.total))
+	load_bar.value = frac
+	load_text.text = "Building island..." if build_pending > 0 else "Generating island..."
+
+func _queue_build() -> void:
+	build_pending = 2
+	player.process_mode = Node.PROCESS_MODE_DISABLED
+
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -196,6 +252,7 @@ func _build_ui() -> void:
 	status.add_theme_color_override("font_outline_color", Color.BLACK)
 	status.add_theme_constant_override("outline_size", 8)
 	layer.add_child(status)
+	_build_loading()
 	# The old build's gamepad, above the menu (layer 4) so B and Start work there.
 	var pad_layer := CanvasLayer.new()
 	pad_layer.layer = 6
@@ -251,7 +308,6 @@ func _start(t: String, at = null) -> void:
 	if task_id >= 0: return
 	if cave != null: _leave_cave(false)
 	player.process_mode = Node.PROCESS_MODE_DISABLED
-	status.text = "Generating island..."
 	arrive = at
 	job = {}
 	_launch(world_x, world_y, t if t != "" else island_type(world_x, world_y))
@@ -261,18 +317,19 @@ func _start(t: String, at = null) -> void:
 ## Generates an island on a worker thread into `job`.
 func _launch(wx: int, wy: int, t: String) -> void:
 	var start := Time.get_ticks_msec()
-	var j := {"wx": wx, "wy": wy, "gen": IslandGen.new(), "chunks": [], "water": [], "lava": [], "ready": false}
+	var n := IslandGen.SIZE / TerrainBuilder.CHUNK
+	var j := {"wx": wx, "wy": wy, "gen": IslandGen.new(), "chunks": [], "water": [], "lava": [], "ready": false, "built": 0, "total": n * n}
 	job = j
 	var s := island_seed(wx, wy)
 	job_task = WorkerThreadPool.add_task(func():
 		var g: IslandGen = j.gen
 		g.generate(s, t)
-		var n := IslandGen.SIZE / TerrainBuilder.CHUNK
 		for cj in n:
 			for ci in n:
 				j.chunks.append(TerrainBuilder.chunk_arrays(g, ci, cj))
 				j.water.append(TerrainBuilder.water_arrays(g, ci, cj))
 				j.lava.append(TerrainBuilder.water_arrays(g, ci, cj, true))
+				j.built += 1
 		gen_ms = Time.get_ticks_msec() - start)
 
 ## Surfing near the edge builds the next island in the background; crossing
@@ -288,6 +345,7 @@ func _edge_check() -> void:
 	if held != p:
 		player.global_position = held
 		p = held
+	edge_wait = p.x < -GAP * 0.5 or p.x > s - 1.0 + GAP * 0.5 or p.z < -GAP * 0.5 or p.z > s - 1.0 + GAP * 0.5
 	if task_id >= 0 or battle.active: return
 	var dir := Vector2i.ZERO
 	if p.x < 40.0: dir.x = -1
@@ -318,15 +376,20 @@ func _edge_check() -> void:
 		world_y = want.y
 		arrive = p + shift
 		camera.global_position += shift
-		_build_world()
+		_queue_build()
 
 func _process(delta: float) -> void:
 	if task_id >= 0 and WorkerThreadPool.is_task_completed(task_id):
 		WorkerThreadPool.wait_for_task_completion(task_id)
 		task_id = -1
 		job.ready = true
-		_build_world()
-	_edge_check()
+		_queue_build()
+	if build_pending > 0:
+		build_pending -= 1
+		if build_pending == 0: _build_world()
+	else:
+		_edge_check()
+	_loading_update()
 	player.stick = pad.value
 	player.pad_run = pad.run
 	_cave_check(delta)
@@ -705,7 +768,7 @@ func _shot_run() -> void:
 			player.surfing = true
 			for f in 30:
 				await get_tree().process_frame
-				if Vector2i(world_x, world_y) == h[0]: break
+				if Vector2i(world_x, world_y) == h[0] and build_pending == 0: break
 			print("TEST hop to ", Vector2i(world_x, world_y), " want ", h[0], " type ", gen.type, " at ", player.global_position.round(), " region ", region_name(), " ", Time.get_ticks_msec() - t0, " ms")
 			for f in 20: await get_tree().process_frame
 			get_viewport().get_texture().get_image().save_png(prefix + "_hop%d.png" % h[0].x)

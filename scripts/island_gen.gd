@@ -29,6 +29,7 @@ const RIVERS := {"classic": 3, "lakeland": 4, "jungle": 5, "frozen": 2, "volcani
 	"barrier": 3, "caldera": 2, "archipelago": 3}
 
 var seed_value := 0
+var progress := 0.0                   # 0..0.85 while generating (read by the loading screen)
 var type := "classic"
 var rng := RandomNumberGenerator.new()
 # Coarse grid (collision, climate, water), SIZE * SIZE.
@@ -70,6 +71,7 @@ func _noise(offset: int, frequency: float, octaves: int) -> FastNoiseLite:
 	return n
 
 func generate(new_seed: int, new_type := "") -> void:
+	progress = 0.0
 	seed_value = new_seed
 	rng.seed = new_seed
 	type = new_type if new_type != "" else TYPES[rng.randi() % TYPES.size()]
@@ -80,25 +82,36 @@ func generate(new_seed: int, new_type := "") -> void:
 	water.fill(NO_WATER)
 	water_kind.resize(n); water_kind.fill(0)
 	_plan()
+	progress = 0.02
 	_fields()
+	progress = 0.25
 	match type:
 		"fjordland": _fjords()
 		"karst": _karst_towers()
 		"barrier": _barrier_islands()
 	_terrace()
+	progress = 0.35
 	_lakes()
+	progress = 0.38
 	_lava()
+	progress = 0.39
 	_rivers()
+	progress = 0.42
 	for k in n:
 		if water_kind[k] == 0 and heights[k] < 0.0:
 			water[k] = 0.0
 			water_kind[k] = 1
 	_paint()
+	progress = 0.52
 	_ground()
+	progress = 0.60
 	_fine()
+	progress = 0.80
 	_pick_spawn()
+	progress = 0.83
 	_caves()
 	_sites()
+	progress = 0.85
 
 # --- Landmass plans -------------------------------------------------------
 
