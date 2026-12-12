@@ -20,6 +20,7 @@ var sea_plane: MeshInstance3D
 var tide_time := 0.0
 var sea_mat: ShaderMaterial
 var gen_ms := 0
+var build_ms := 0
 var seed_value := 0          # this island's seed
 var world_seed := 0          # the whole world's
 var world_x := 0             # which island of the world grid
@@ -339,7 +340,7 @@ func _process(delta: float) -> void:
 		camera.global_position = camera.global_position.lerp(target, minf(1.0, delta * 8.0))
 		camera.look_at(camera.global_position - off + Vector3(0, 0.6, 0))
 		sun.directional_shadow_max_distance = 45.0 * maxf(1.0, zoom)
-	info.text = ("%d fps   " % Engine.get_frames_per_second() if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s island %d, %d   %s%s" % [gen.type.capitalize() if gen else "", world_x, world_y, clock.label(), "   cave" if cave != null else ""]
+	info.text = ("%d fps  gen %.1fs build %.1fs  %d MB   " % [Engine.get_frames_per_second(), gen_ms / 1000.0, build_ms / 1000.0, int(OS.get_static_memory_usage() / 1048576.0)] if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s island %d, %d   %s%s" % [gen.type.capitalize() if gen else "", world_x, world_y, clock.label(), "   cave" if cave != null else ""]
 	if map_tex != null and minimap.visible:
 		var pp := player.global_position if cave == null else cave_door
 		mini_atlas.region = Rect2(pp.x - 24, pp.z - 24, 48, 48)
@@ -458,7 +459,8 @@ func _build_world() -> void:
 
 	player.process_mode = Node.PROCESS_MODE_INHERIT
 	status.text = ""
-	print("Island %s seed %d: gen %d ms, build %d ms" % [gen.type, seed_value, gen_ms, Time.get_ticks_msec() - t0])
+	build_ms = Time.get_ticks_msec() - t0
+	print("Island %s seed %d: gen %d ms, build %d ms" % [gen.type, seed_value, gen_ms, build_ms])
 	if OS.get_environment("PW3D_SHOT") != "" and not shot_started:
 		shot_started = true
 		_shot_run()

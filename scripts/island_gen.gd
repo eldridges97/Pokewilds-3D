@@ -4,12 +4,12 @@ extends RefCounted
 ## sample. No tiles. Island types, shapes and climate follow the old 2D
 ## generator (island_noise_generator.gd); terraces, lakes and rivers are new.
 
-const SIZE := 768          # samples per side, 1 m apart
+const SIZE := 1024         # samples per side, 1 m apart
 const W := SIZE / 512.0    # island size against the first 512 m islands
 const FEAT := 3.0          # lakes and rivers against the first islands
 const LEVEL_H := 2.0       # metres per terrace level
 const CLIFF_W := 0.5       # horizontal width of a cliff face, metres
-const LEVELS := 15.0       # raw height 1.0 = this many levels
+const LEVELS := 20.0       # raw height 1.0 = this many levels
 const SHORE_Y := 0.35      # flat lowland height above the sea
 const FINE := 2            # render samples per metre
 const FS := (SIZE - 1) * FINE + 1
